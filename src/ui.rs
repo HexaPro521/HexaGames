@@ -316,8 +316,9 @@ impl Games {
         if now > self.check_at {
             self.store();
             self.check_at = now + 1.0;
-        } else if ctx.input(|i| !i.events.is_empty()) {
-            ctx.request_repaint_after_secs(1.1);
+        } else {
+            // Whatever changed in this picture is saved soon, even if nothing else happens.
+            ctx.request_repaint_after_secs((self.check_at - now) as f32 + 0.05);
         }
     }
 
