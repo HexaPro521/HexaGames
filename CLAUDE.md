@@ -1,0 +1,24 @@
+# HexaGames
+
+HexaGames is six games (chess, solitaire, sudoku, mines, 2048, snake) for Windows and the browser, written in Rust with egui/eframe.
+It is one of eleven Hexa apps that look and work alike. `README.md` says what it can do.
+
+## Code
+- `games/rules_*.rs`: the rules, which know nothing about the window. The other files in `games/` show them.
+- `ui.rs`: the list, the bar, and everything that is saved. `art.rs`: pieces, suits and signs, drawn in code.
+- `theme.rs`: colours of boards and cards. `web.rs` with `web/bridge.js`: the browser.
+
+## Checks
+- Run `cargo test` before every commit and, after touching `#[cfg]` lines or web code, build the website.
+- `tests/ui.rs` plays every game off-screen and leaves pictures in `target/tmp/shots`.
+- Website: `web/build.sh` writes `dist/web`.
+
+## Rules
+- A new game: rules with tests in `games/rules_*.rs`, a view that implements `Play`, an entry in `ui::ALL`, a field in `Save`.
+- Saved games must keep loading: give new fields a default. Check what was loaded, as `whole()` and `ready()` do.
+- The look comes from `vendor/hexa-ui`, a copy of the shared `Software\Shared\hexa-ui`. Never edit the copy: change the
+  shared one and run `Software\Shared\sync.ps1`. Without that folder, leave the shared look as it is and say so.
+- For colours use `hexa_ui::Palette` or this app's own theme constants. Dark is the default and greys stay neutral.
+- Releases and the website are made only with `Software\release.ps1`. Raise the version in `Cargo.toml` first.
+- Commit every finished change once its tests pass. Push and publish only when asked.
+- The `target` folder holds only build output.
