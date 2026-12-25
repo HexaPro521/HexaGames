@@ -245,12 +245,44 @@ fn tiles_and_snake() {
 }
 
 #[test]
+fn four_in_a_row() {
+    let (mut h, saved) = start_with(None, (1000.0, 720.0));
+    click(&mut h, "Four in a row");
+    // Without discs, each column has only its number as a name.
+    click(&mut h, "Column 4 ");
+    h.run_steps(90);
+    let moves = h.state().save.four.as_ref().unwrap().game.moves.clone();
+    assert_eq!((moves.len(), moves[0]), (2, 3));
+    shot(&mut h, "four");
+    click(&mut h, "Undo");
+    assert!(h.state().save.four.as_ref().unwrap().game.moves.is_empty());
+    click(&mut h, "New game");
+    click(&mut h, "Two players");
+    for c in 0..3 {
+        for name in [format!("Column {} ", c + 1), format!("Column {} c", c + 1)] {
+            click(&mut h, &name);
+        }
+    }
+    for k in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowRight, Key::ArrowDown] {
+        key(&mut h, k);
+    }
+    h.run_steps(90);
+    let g = &h.state().save.four.as_ref().unwrap().game;
+    assert_eq!((g.winner(), g.over()), (Some(0), true), "{:?}", g.moves);
+    shot(&mut h, "four-won");
+    h.state_mut().store();
+    let old = saved.borrow().clone();
+    let (h, _) = start_with(Some(old), (1000.0, 720.0));
+    assert_eq!(h.state().save.four.as_ref().unwrap().game.winner(), Some(0));
+}
+
+#[test]
 fn small_and_light() {
     let (mut h, _) = start_with(None, (360.0, 640.0));
     h.state_mut().save.settings.dark = Some(false);
     h.run_steps(3);
     shot(&mut h, "small-list");
-    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake] {
+    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four] {
         h.state_mut().open(g);
         h.run_steps(3);
         shot(&mut h, &format!("small-{g:?}"));

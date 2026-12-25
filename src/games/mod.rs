@@ -2,9 +2,11 @@
 
 pub mod cards;
 pub mod chess;
+pub mod four;
 pub mod mines;
 pub mod rules_cards;
 pub mod rules_chess;
+pub mod rules_four;
 pub mod rules_small;
 pub mod rules_sudoku;
 pub mod snake;

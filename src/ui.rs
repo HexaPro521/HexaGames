@@ -1,7 +1,7 @@
 //! The window: the list of games, the bar above each of them, and what is saved.
 
 use crate::art::{self, Art};
-use crate::games::{cards::Cards, chess::Chess, mines::Mines, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame};
+use crate::games::{cards::Cards, chess::Chess, four::FourGame, mines::Mines, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame};
 use crate::rng::Rng;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
 use hexa_ui::{GAMES, Palette};
@@ -16,9 +16,11 @@ pub enum Game {
     Mines,
     Tiles,
     Snake,
+    Four,
 }
-pub const ALL: [(Game, &str, &str); 6] = [
+pub const ALL: [(Game, &str, &str); 7] = [
     (Game::Chess, "Chess", "Against the computer or a friend"),
+    (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),
     (Game::Sudoku, "Sudoku", "Three levels, always solvable"),
     (Game::Mines, "Mines", "Find them all without a bang"),
@@ -74,6 +76,7 @@ pub struct Save {
     pub sudoku: Option<Sudoku>,
     pub mines: Option<Mines>,
     pub tiles: Option<TileGame>,
+    pub four: Option<FourGame>,
 }
 
 /// What a game gets from the window.
@@ -203,6 +206,7 @@ impl Games {
         save.sudoku = save.sudoku.and_then(Sudoku::ready);
         save.mines = save.mines.filter(|m| m.field.whole());
         save.tiles = save.tiles.filter(|t| t.tiles.whole());
+        save.four = save.four.and_then(FourGame::ready);
         Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None }
     }
     pub fn open(&mut self, g: Game) {
@@ -222,6 +226,9 @@ impl Games {
             }
             Game::Tiles => {
                 s.tiles.get_or_insert_with(|| TileGame::new(r));
+            }
+            Game::Four => {
+                s.four.get_or_insert_with(|| FourGame::new(Some(1), 1));
             }
             Game::Snake => self.snake.pause(),
         }
@@ -273,7 +280,7 @@ impl Games {
         let mut home = false;
         let page = self.page;
         {
-            let Save { settings, stats, chess, cards, sudoku, mines, tiles } = &mut self.save;
+            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four } = &mut self.save;
             let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, moving, now };
             let mut game: Option<&mut dyn Play> = match page {
                 None => None,
@@ -282,6 +289,7 @@ impl Games {
                 Some(Game::Sudoku) => sudoku.as_mut().map(|g| g as _),
                 Some(Game::Mines) => mines.as_mut().map(|g| g as _),
                 Some(Game::Tiles) => tiles.as_mut().map(|g| g as _),
+                Some(Game::Four) => four.as_mut().map(|g| g as _),
                 Some(Game::Snake) => Some(&mut self.snake as _),
             };
             Panel::top("top").frame(Frame::new().inner_margin(Margin::symmetric(16, 10)).fill(p.panel)).show(ui, |ui| {
@@ -340,6 +348,7 @@ impl Games {
             Game::Sudoku => (s.sudoku.as_ref().is_some_and(Sudoku::going), wins("sudoku-won")),
             Game::Mines => (s.mines.as_ref().is_some_and(Mines::going), wins("mines-won")),
             Game::Tiles => (s.tiles.as_ref().is_some_and(TileGame::going), best("2048")),
+            Game::Four => (s.four.as_ref().is_some_and(FourGame::going), wins("four-won")),
             Game::Snake => (false, best("snake")),
         };
         if going { ("Continue".into(), true) } else { (t, false) }
@@ -412,6 +421,12 @@ fn picture(paint: &egui::Painter, a: &Art, g: Game, r: Rect, p: &Palette) {
         Game::Tiles => {
             for (i, f) in [0.35, 0.6, 0.6, 1.0].into_iter().enumerate() {
                 cell(1.0 + (i % 2) as f32 * 5.25, 1.0 + (i / 2) as f32 * 5.25, 4.75, 4.75, c.gamma_multiply(f));
+            }
+        }
+        Game::Four => {
+            for i in 0..9 {
+                let (x, y) = ((i % 3) as f32, (i / 3) as f32);
+                paint.circle_filled(r.min + vec2(2.5 + x * 3.5, 2.5 + y * 3.5) * u, u * 1.5, if [2, 4, 6].contains(&i) { c } else { c.gamma_multiply(0.35) });
             }
         }
         Game::Snake => {

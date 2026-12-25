@@ -1,6 +1,6 @@
 # HexaGames
 
-Six games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
+Seven games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
 
 | Game | How to play |
 |---|---|
@@ -10,8 +10,9 @@ Six games in one app, for Windows and the browser. No ads, no account, nothing i
 | Mines | Click opens, the right button (or F) sets flags. A click on a number with all its flags opens the rest around it |
 | 2048 | Arrow keys, WASD or swiping |
 | Snake | Arrow keys, WASD or swiping. Space pauses |
+| Four in a row | Click a column, or use the arrow keys. Against the computer on three levels, or for two players |
 
-Ctrl+Z takes a move back in chess, solitaire, sudoku and 2048. Esc goes to the list, F11 fills the screen.
+Ctrl+Z takes a move back in chess, solitaire, sudoku, 2048 and four in a row. Esc goes to the list, F11 fills the screen.
 
 Games, scores and best times are kept by themselves: on Windows in `%APPDATA%\HexaGames\games.json`, on the website
 in the browser. A game of snake is not kept after closing.

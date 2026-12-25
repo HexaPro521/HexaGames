@@ -1,7 +1,7 @@
 # HexaGames
 
-HexaGames is six games (chess, solitaire, sudoku, mines, 2048, snake) for Windows and the browser, written in Rust with egui/eframe.
-It is one of eleven Hexa apps that look and work alike. `README.md` says what it can do.
+HexaGames is seven games (chess, solitaire, sudoku, mines, 2048, snake, four in a row) for Windows and the browser, written in Rust with egui/eframe.
+It is one of twelve Hexa apps that look and work alike. `README.md` says what it can do.
 
 ## Code
 - `games/rules_*.rs`: the rules, which know nothing about the window. The other files in `games/` show them.
