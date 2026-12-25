@@ -1,0 +1,258 @@
+//! Plays the games off-screen. Pictures are left in target/tmp/shots.
+
+use eframe::egui::{Key, Modifiers, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
+use hexagames::games::{chess::Side, rules_cards, rules_small::Dir};
+use hexagames::rng::Rng;
+use hexagames::ui::{Game, Games};
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+type H = Harness<'static, Games>;
+
+fn start_with(saved: Option<String>, size: (f32, f32)) -> (H, Rc<RefCell<String>>) {
+    let out = Rc::new(RefCell::new(String::new()));
+    let o = out.clone();
+    let mut h = Harness::builder().with_step_dt(0.05).with_size(vec2(size.0, size.1)).wgpu().build_eframe(move |cc| {
+        let write = Box::new(move |t: &str| *o.borrow_mut() = t.to_string());
+        let mut g = Games::new(&cc.egui_ctx, saved.as_deref(), Some(write), Rng::new(7));
+        g.save.settings.motion = Some(false);
+        g
+    });
+    h.run_steps(3);
+    (h, out)
+}
+fn start() -> H {
+    start_with(None, (960.0, 760.0)).0
+}
+fn click(h: &mut H, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(3);
+}
+fn key(h: &mut H, k: Key) {
+    h.key_press(k);
+    h.run_steps(2);
+}
+fn shot(h: &mut H, name: &str) {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shots");
+    std::fs::create_dir_all(&d).unwrap();
+    h.render().unwrap().save(d.join(format!("{name}.png"))).unwrap();
+}
+
+#[test]
+fn chess_against_the_computer() {
+    let mut h = start();
+    shot(&mut h, "list");
+    click(&mut h, "Chess");
+    click(&mut h, "e2 white pawn");
+    shot(&mut h, "chess");
+    // Not a move: chooses nothing.
+    click(&mut h, "e5");
+    assert!(h.state().save.chess.as_ref().unwrap().moves.is_empty());
+    click(&mut h, "e2 white pawn");
+    click(&mut h, "e4");
+    let t = Instant::now();
+    while h.state().save.chess.as_ref().unwrap().moves.len() < 2 {
+        assert!(t.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    h.run_steps(3);
+    shot(&mut h, "chess-moved");
+    click(&mut h, "Undo");
+    assert!(h.state().save.chess.as_ref().unwrap().moves.is_empty());
+}
+
+#[test]
+fn chess_for_two_with_a_new_queen() {
+    let mut h = start();
+    click(&mut h, "Chess");
+    h.state_mut().save.chess.as_mut().unwrap().side = Side::Both;
+    let mut all = vec![("a2 white pawn", "a4"), ("b7 black pawn", "b5"), ("a4 white pawn", "b5 black pawn"), ("a7 black pawn", "a6"), ("b5 white pawn", "a6 black pawn")];
+    all.extend([("h7 black pawn", "h6"), ("a6 white pawn", "a7"), ("h6 black pawn", "h5"), ("a7 white pawn", "b8 black knight")]);
+    for (a, b) in all {
+        click(&mut h, a);
+        click(&mut h, b);
+    }
+    shot(&mut h, "chess-promote");
+    click(&mut h, "queen");
+    let c = h.state().save.chess.as_ref().unwrap();
+    assert_eq!((c.moves.len(), c.all.last().unwrap().sq[57]), (9, 5));
+}
+
+#[test]
+fn solitaire_moves_cards_and_keeps_them() {
+    let (mut h, out) = start_with(None, (960.0, 760.0));
+    click(&mut h, "Solitaire");
+    shot(&mut h, "solitaire");
+    click(&mut h, "Stock");
+    assert_eq!(h.state().save.cards.as_ref().unwrap().table.waste.len(), 1);
+    // Plays whatever fits, by clicking.
+    for _ in 0..60 {
+        let t = h.state().save.cards.as_ref().unwrap().table.clone();
+        let piles = (0..7).map(rules_cards::Pile::Column).chain([rules_cards::Pile::Waste]);
+        let hit = piles.filter_map(|p| {
+            let from = if let rules_cards::Pile::Column(i) = p { t.hidden[i] } else { t.pile(p).len().checked_sub(1)? };
+            t.best(p, from).map(|_| t.pile(p)[from])
+        });
+        match hit.last() {
+            Some(c) => {
+                // At the top, because other cards may lie on it.
+                let at = h.get_by_label(&hexagames::games::cards::card_name(c)).rect().center_top() + vec2(0.0, 6.0);
+                h.drag_at(at);
+                h.run_steps(1);
+                h.drop_at(at);
+                h.run_steps(3);
+            }
+            None => key(&mut h, Key::Space),
+        }
+        assert!(h.state().save.cards.as_ref().unwrap().table.whole());
+        assert_ne!(h.state().save.cards.as_ref().unwrap().table, t);
+    }
+    shot(&mut h, "solitaire-later");
+    let table = h.state().save.cards.as_ref().unwrap().table.clone();
+    click(&mut h, "All games");
+    drop(h);
+    // The game is still there the next time.
+    let saved = out.borrow().clone();
+    let (mut h, _) = start_with(Some(saved), (960.0, 760.0));
+    h.get_by_label("Solitaire");
+    shot(&mut h, "list-later");
+    assert_eq!(h.state().save.cards.as_ref().unwrap().table, table);
+    // What cannot be read is no reason to fail.
+    let (h, _) = start_with(Some("{ broken".into()), (960.0, 760.0));
+    assert!(h.state().save.cards.is_none());
+}
+
+#[test]
+fn solitaire_by_dragging_and_finishing() {
+    use rules_cards::*;
+    let mut h = start();
+    click(&mut h, "Solitaire");
+    let mut t = Table { draw: 1, ..Default::default() };
+    // All but the kings are home; two of them and a queen lie in columns.
+    for s in 0..4u8 {
+        t.home[s as usize] = (0..12).map(|r| s * 13 + r).collect();
+    }
+    t.home[0].pop();
+    t.columns = [vec![12], vec![25], vec![38], vec![51], vec![11], vec![], vec![]];
+    assert!(t.whole());
+    h.state_mut().save.cards.as_mut().unwrap().table = t;
+    h.run_steps(3);
+    shot(&mut h, "solitaire-end");
+    let from = h.get_by_label("queen of spades").rect().center();
+    let to = h.get_by_label("king of hearts").rect().center();
+    h.drag_at(from);
+    h.run_steps(2);
+    h.hover_at(from.lerp(to, 0.5));
+    h.run_steps(2);
+    shot(&mut h, "solitaire-drag");
+    h.hover_at(to);
+    h.run_steps(2);
+    h.drop_at(to);
+    h.run_steps(3);
+    assert_eq!(h.state().save.cards.as_ref().unwrap().table.columns[1], [25, 11]);
+    click(&mut h, "Finish");
+    h.run_steps(10);
+    assert!(h.state().save.cards.as_ref().unwrap().table.won());
+    assert_eq!(h.state().save.stats.get("solitaire-won"), 1);
+    h.get_by_label("Play again");
+}
+
+#[test]
+fn sudoku_with_the_keyboard() {
+    let mut h = start();
+    click(&mut h, "Sudoku");
+    let s = h.state().save.sudoku.as_ref().unwrap();
+    let (given, answer) = (s.given.clone(), s.answer.clone());
+    click(&mut h, "Row 1 column 1: 7".split(':').next().map(|_| if given[0] == 0 { "Row 1 column 1: empty".to_string() } else { format!("Row 1 column 1: {}", given[0]) }).unwrap().as_str());
+    let nums = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+    // A small number, then a wrong one and back.
+    let free = (0..81).find(|i| given[*i] == 0).unwrap();
+    h.state_mut().save.sudoku.as_mut().unwrap().sel = Some(free);
+    for k in [Key::N, Key::Num1, Key::Num5, Key::N] {
+        key(&mut h, k);
+    }
+    h.state_mut().save.sudoku.as_mut().unwrap().sel = Some(free + 1);
+    shot(&mut h, "sudoku");
+    h.state_mut().save.sudoku.as_mut().unwrap().sel = Some(0);
+    for i in 0..81 {
+        if given[i] == 0 {
+            key(&mut h, nums[answer[i] as usize - 1]);
+        }
+        key(&mut h, Key::ArrowRight);
+        if i % 9 == 8 {
+            key(&mut h, Key::ArrowDown);
+        }
+    }
+    assert!(h.state().save.sudoku.as_ref().unwrap().won());
+    assert_eq!(h.state().save.stats.get("sudoku-won"), 1);
+    assert!(h.state().save.stats.get("sudoku-easy") > 0);
+    shot(&mut h, "sudoku-won");
+}
+
+#[test]
+fn mines_with_flags() {
+    let mut h = start();
+    click(&mut h, "Mines");
+    click(&mut h, "Row 5 column 5: closed");
+    let mine = h.state().save.mines.as_ref().unwrap().field.cells.iter().position(|c| c.mine).unwrap();
+    let name = |t: &str| format!("Row {} column {}: {t}", mine / 9 + 1, mine % 9 + 1);
+    h.get_by_label(&name("closed")).click_secondary();
+    h.run_steps(3);
+    shot(&mut h, "mines");
+    click(&mut h, &name("flag"));
+    assert!(h.state().save.mines.as_ref().unwrap().going());
+    key(&mut h, Key::F);
+    click(&mut h, &name("flag"));
+    key(&mut h, Key::F);
+    click(&mut h, &name("closed"));
+    assert!(h.state().save.mines.as_ref().unwrap().field.hit.is_some());
+    shot(&mut h, "mines-lost");
+}
+
+#[test]
+fn tiles_and_snake() {
+    let mut h = start();
+    click(&mut h, "2048");
+    for i in 0..60 {
+        key(&mut h, [Key::ArrowLeft, Key::ArrowDown, Key::ArrowRight, Key::S][i % 4]);
+    }
+    let score = h.state().save.tiles.as_ref().unwrap().tiles.score;
+    assert!(score > 50 && h.state().save.stats.get("2048") == score);
+    shot(&mut h, "tiles");
+    let before = h.state().save.tiles.as_ref().unwrap().tiles.clone();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    assert_ne!(h.state().save.tiles.as_ref().unwrap().tiles, before);
+    key(&mut h, Key::Escape);
+    assert_eq!(h.state().page, None);
+    click(&mut h, "Snake");
+    h.state_mut().snake.snake.as_mut().unwrap().food = (12, 8);
+    h.run_steps(20);
+    assert!(!h.state().snake.on);
+    key(&mut h, Key::ArrowRight);
+    h.run_steps(12);
+    key(&mut h, Key::ArrowDown);
+    h.run_steps(4);
+    let s = h.state().snake.snake.clone().unwrap();
+    assert!(h.state().snake.on && s.dir == Dir::Down && s.body[0].0 > 6);
+    shot(&mut h, "snake");
+    h.run_steps(80);
+    assert!(h.state().snake.snake.as_ref().unwrap().over && !h.state().snake.on);
+}
+
+#[test]
+fn small_and_light() {
+    let (mut h, _) = start_with(None, (360.0, 640.0));
+    h.state_mut().save.settings.dark = Some(false);
+    h.run_steps(3);
+    shot(&mut h, "small-list");
+    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake] {
+        h.state_mut().open(g);
+        h.run_steps(3);
+        shot(&mut h, &format!("small-{g:?}"));
+    }
+}

@@ -1,0 +1,434 @@
+//! The window: the list of games, the bar above each of them, and what is saved.
+
+use crate::art::{self, Art};
+use crate::games::{cards::Cards, chess::Chess, mines::Mines, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame};
+use crate::rng::Rng;
+use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
+use hexa_ui::{GAMES, Palette};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Game {
+    Chess,
+    Solitaire,
+    Sudoku,
+    Mines,
+    Tiles,
+    Snake,
+}
+pub const ALL: [(Game, &str, &str); 6] = [
+    (Game::Chess, "Chess", "Against the computer or a friend"),
+    (Game::Solitaire, "Solitaire", "The classic with seven columns"),
+    (Game::Sudoku, "Sudoku", "Three levels, always solvable"),
+    (Game::Mines, "Mines", "Find them all without a bang"),
+    (Game::Tiles, "2048", "Join equal tiles"),
+    (Game::Snake, "Snake", "Eat, grow, do not bite yourself"),
+];
+
+/// Best results and numbers of games, by name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stats(BTreeMap<String, u32>);
+impl Stats {
+    pub fn get(&self, k: &str) -> u32 {
+        self.0.get(k).copied().unwrap_or(0)
+    }
+    pub fn add(&mut self, k: &str) {
+        *self.0.entry(k.into()).or_default() += 1;
+    }
+    pub fn most(&mut self, k: &str, v: u32) {
+        let e = self.0.entry(k.into()).or_default();
+        *e = (*e).max(v);
+    }
+    /// For times: true if it is the best so far.
+    pub fn least(&mut self, k: &str, v: u32) -> bool {
+        let old = self.get(k);
+        let best = old == 0 || v < old;
+        if best {
+            self.0.insert(k.into(), v.max(1));
+        }
+        best
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// None follows the system.
+    pub dark: Option<bool>,
+    pub motion: Option<bool>,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { dark: Some(true), motion: None }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Save {
+    pub settings: Settings,
+    pub stats: Stats,
+    pub chess: Option<Chess>,
+    pub cards: Option<Cards>,
+    pub sudoku: Option<Sudoku>,
+    pub mines: Option<Mines>,
+    pub tiles: Option<TileGame>,
+}
+
+/// What a game gets from the window.
+pub struct Cx<'a> {
+    pub p: Palette,
+    pub art: &'a Art,
+    pub rng: &'a mut Rng,
+    pub stats: &'a mut Stats,
+    pub moving: bool,
+    pub now: f64,
+}
+pub trait Play {
+    /// Buttons in the bar, from the right.
+    fn bar(&mut self, ui: &mut Ui, cx: &mut Cx);
+    fn board(&mut self, ui: &mut Ui, cx: &mut Cx);
+}
+
+pub fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(hexa_ui::BOLD.into()))
+}
+pub fn time(secs: f64) -> String {
+    let s = secs as u32;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+/// Counts the seconds while a game is on the screen.
+pub fn tick(ui: &Ui, secs: &mut f64, last: &mut Option<f64>, on: bool, now: f64) {
+    if on {
+        if let Some(l) = *last {
+            *secs += (now - l).clamp(0.0, 1.1);
+        }
+        ui.ctx().request_repaint_after_secs(1.0 - secs.fract() as f32 + 0.01);
+    }
+    *last = on.then_some(now);
+}
+/// A board with square cells in the middle of the free space.
+pub fn fit(ui: &mut Ui, cols: usize, rows: usize, most: f32) -> (Rect, f32) {
+    let area = ui.available_rect_before_wrap();
+    let c = (area.width() / cols as f32).min(area.height() / rows as f32).min(most).max(8.0).floor();
+    let r = Rect::from_center_size(area.center(), vec2(c * cols as f32, c * rows as f32));
+    (Rect::from_min_size(r.min.round(), r.size()), c)
+}
+/// The line above the board. True if the button in it was clicked.
+pub fn status(ui: &mut Ui, cx: &Cx, text: &str, button: Option<&str>) -> bool {
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    let text = egui::WidgetText::from(RichText::new(text).size(15.0).color(cx.p.text));
+    let room = row.width() - if button.is_some() { 124.0 } else { 0.0 };
+    let g = text.into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
+    let w = g.size().x + if button.is_some() { 124.0 } else { 0.0 };
+    let r = Rect::from_center_size(row.center(), vec2(w + 1.0, 30.0));
+    ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.label(g);
+            button.is_some_and(|b| hexa_ui::primary_sized(ui, &GAMES, b, vec2(110.0, 28.0)).clicked())
+        })
+        .inner
+    })
+    .inner
+}
+pub fn new_game_menu(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.menu_button("New game", |ui| {
+        ui.set_min_width(170.0);
+        add(ui)
+    });
+}
+/// Arrow keys or WASD.
+pub fn direction(ui: &Ui) -> Option<Dir> {
+    let d = ui.input_mut(|i| {
+        [(Key::ArrowLeft, Key::A, Dir::Left), (Key::ArrowRight, Key::D, Dir::Right), (Key::ArrowUp, Key::W, Dir::Up), (Key::ArrowDown, Key::S, Dir::Down)]
+            .into_iter()
+            .find(|k| i.consume_key(Modifiers::NONE, k.0) || i.consume_key(Modifiers::NONE, k.1))
+            .map(|k| k.2)
+    });
+    if d.is_some() {
+        // Otherwise the arrows would also walk through the buttons.
+        ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
+    }
+    d
+}
+/// Turns wipes with a finger or the mouse into directions. `again`: several in one go.
+#[derive(Default)]
+pub struct Swipe(Option<Pos2>);
+impl Swipe {
+    pub fn read(&mut self, r: &Response, again: bool) -> Option<Dir> {
+        let at = r.interact_pointer_pos()?;
+        if r.drag_started() {
+            self.0 = Some(at);
+        }
+        let d = at - self.0?;
+        if d.x.abs().max(d.y.abs()) < 24.0 {
+            return None;
+        }
+        self.0 = again.then_some(at);
+        Some(match (d.x.abs() > d.y.abs(), d.x > 0.0, d.y > 0.0) {
+            (true, true, _) => Dir::Right,
+            (true, false, _) => Dir::Left,
+            (_, _, true) => Dir::Down,
+            _ => Dir::Up,
+        })
+    }
+}
+pub fn undo_key(ui: &Ui) -> bool {
+    ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
+}
+
+pub struct Games {
+    pub save: Save,
+    pub page: Option<Game>,
+    pub snake: SnakeGame,
+    pub rng: Rng,
+    art: Art,
+    write: Option<Box<dyn Fn(&str)>>,
+    stored: String,
+    check_at: f64,
+    theme: Option<Option<bool>>,
+}
+
+impl Games {
+    /// `saved` is the text of the last time, `write` keeps a new one.
+    pub fn new(ctx: &egui::Context, saved: Option<&str>, write: Option<Box<dyn Fn(&str)>>, rng: Rng) -> Games {
+        ctx.set_fonts(hexa_ui::fonts());
+        hexa_ui::install(ctx, &GAMES);
+        let mut save: Save = saved.and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+        // Only complete games are taken up again.
+        save.chess = save.chess.map(Chess::ready);
+        save.cards = save.cards.filter(|c| c.table.whole());
+        save.sudoku = save.sudoku.and_then(Sudoku::ready);
+        save.mines = save.mines.filter(|m| m.field.whole());
+        save.tiles = save.tiles.filter(|t| t.tiles.whole());
+        Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None }
+    }
+    pub fn open(&mut self, g: Game) {
+        let (s, r) = (&mut self.save, &mut self.rng);
+        match g {
+            Game::Chess => {
+                s.chess.get_or_insert_with(Chess::default);
+            }
+            Game::Solitaire => {
+                s.cards.get_or_insert_with(|| Cards::new(r, 1));
+            }
+            Game::Sudoku => {
+                s.sudoku.get_or_insert_with(|| Sudoku::new(r, 0));
+            }
+            Game::Mines => {
+                s.mines.get_or_insert_with(|| Mines::new(0));
+            }
+            Game::Tiles => {
+                s.tiles.get_or_insert_with(|| TileGame::new(r));
+            }
+            Game::Snake => self.snake.pause(),
+        }
+        self.page = Some(g);
+    }
+    pub fn animated(&self) -> bool {
+        self.save.settings.motion.unwrap_or(!crate::motion::reduced())
+    }
+    pub fn store(&mut self) {
+        let Some(w) = &self.write else { return };
+        let t = serde_json::to_string(&self.save).unwrap_or_default();
+        if t != self.stored && !t.is_empty() {
+            w(&t);
+            self.stored = t;
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let now = ctx.input(|i| i.time);
+        let moving = self.animated();
+        if (ctx.global_style().animation_time > 0.0) != moving {
+            hexa_ui::motion(&ctx, moving);
+        }
+        if self.theme != Some(self.save.settings.dark) {
+            self.theme = Some(self.save.settings.dark);
+            ctx.set_theme(match self.save.settings.dark {
+                None => egui::ThemePreference::System,
+                Some(true) => egui::ThemePreference::Dark,
+                Some(false) => egui::ThemePreference::Light,
+            });
+        }
+        let touch = ctx.input(|i| i.any_touches());
+        if touch {
+            hexa_ui::touch(&ctx, true);
+        }
+        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        if !cfg!(target_arch = "wasm32") && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F11)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+        }
+        if !egui::Popup::is_any_open(&ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.page = None;
+        }
+
+        let p = Palette::new(&GAMES, ctx.global_style().visuals.dark_mode);
+        if !full {
+            hexa_ui::strip(ui, &GAMES);
+        }
+        let mut home = false;
+        let page = self.page;
+        {
+            let Save { settings, stats, chess, cards, sudoku, mines, tiles } = &mut self.save;
+            let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, moving, now };
+            let mut game: Option<&mut dyn Play> = match page {
+                None => None,
+                Some(Game::Chess) => chess.as_mut().map(|g| g as _),
+                Some(Game::Solitaire) => cards.as_mut().map(|g| g as _),
+                Some(Game::Sudoku) => sudoku.as_mut().map(|g| g as _),
+                Some(Game::Mines) => mines.as_mut().map(|g| g as _),
+                Some(Game::Tiles) => tiles.as_mut().map(|g| g as _),
+                Some(Game::Snake) => Some(&mut self.snake as _),
+            };
+            Panel::top("top").frame(Frame::new().inner_margin(Margin::symmetric(16, 10)).fill(p.panel)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if game.is_some() {
+                        home = ui.button("All games").on_hover_text("Esc. The game waits for you.").clicked();
+                    }
+                    if game.is_none() || ui.available_width() > 420.0 {
+                        ui.add_space(4.0);
+                        ui.heading(ALL.iter().find(|g| Some(g.0) == page).map_or("HexaGames", |g| g.1));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| match &mut game {
+                        Some(g) => g.bar(ui, &mut cx),
+                        None => {
+                            ui.menu_button("Menu", |ui| menu(ui, settings, moving));
+                        }
+                    });
+                });
+            });
+            if let Some(g) = game {
+                egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin::symmetric(16, 8)).fill(p.bg)).show(ui, |ui| g.board(ui, &mut cx));
+            }
+        }
+        if home {
+            self.page = None;
+        }
+        if page.is_none() {
+            egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin::symmetric(20, 16)).fill(p.bg)).show(ui, |ui| {
+                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.list(ui, &p));
+            });
+        }
+        if now > self.check_at {
+            self.store();
+            self.check_at = now + 1.0;
+        } else if ctx.input(|i| !i.events.is_empty()) {
+            ctx.request_repaint_after_secs(1.1);
+        }
+    }
+
+    /// What is worth knowing about a game, below its name.
+    fn note(&self, g: Game) -> (String, bool) {
+        let (s, n) = (&self.save, &self.save.stats);
+        let best = |k: &str| {
+            let v = n.get(k);
+            if v == 0 { String::new() } else { format!("Best: {v}") }
+        };
+        let wins = |k: &str| match n.get(k) {
+            0 => String::new(),
+            1 => "Won once".into(),
+            v => format!("Won {v} times"),
+        };
+        let (going, t) = match g {
+            Game::Chess => (s.chess.as_ref().is_some_and(Chess::going), wins("chess-won")),
+            Game::Solitaire => (s.cards.as_ref().is_some_and(Cards::going), wins("solitaire-won")),
+            Game::Sudoku => (s.sudoku.as_ref().is_some_and(Sudoku::going), wins("sudoku-won")),
+            Game::Mines => (s.mines.as_ref().is_some_and(Mines::going), wins("mines-won")),
+            Game::Tiles => (s.tiles.as_ref().is_some_and(TileGame::going), best("2048")),
+            Game::Snake => (false, best("snake")),
+        };
+        if going { ("Continue".into(), true) } else { (t, false) }
+    }
+    fn list(&mut self, ui: &mut Ui, p: &Palette) {
+        let gap = 12.0;
+        let columns = ((ui.available_width() + gap) / (230.0 + gap)).floor().clamp(1.0, 3.0);
+        let size = vec2((ui.available_width() + gap) / columns - gap - 0.01, 176.0);
+        for row in ALL.chunks(columns as usize) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (g, name, what) in row {
+                    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+                    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, *name));
+                    let on = ui.ctx().animate_bool(resp.id, resp.hovered() || resp.has_focus());
+                    let paint = ui.painter();
+                    let fill = if resp.is_pointer_button_down_on() { p.active } else { p.panel.lerp_to_gamma(p.raised, on * 0.8) };
+                    paint.rect(r, CornerRadius::same(10), fill, Stroke::new(1.0, if resp.has_focus() { p.accent } else { p.line }), StrokeKind::Inside);
+                    let icon = Rect::from_center_size(Pos2::new(r.center().x, r.top() + 56.0), vec2(72.0, 72.0) * (1.0 + 0.06 * on));
+                    picture(paint, &self.art, *g, icon, p);
+                    let mid = |y: f32| Pos2::new(r.center().x, r.top() + y);
+                    paint.text(mid(111.0), Align2::CENTER_CENTER, name, bold(16.0), p.text);
+                    paint.text(mid(131.0), Align2::CENTER_CENTER, what, FontId::proportional(12.5), p.dim);
+                    let (t, going) = self.note(*g);
+                    paint.text(mid(153.0), Align2::CENTER_CENTER, t, FontId::proportional(12.0), if going { p.accent } else { p.dim });
+                    if on > 0.0 {
+                        hexa_ui::gradient(paint, Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 2.5), vec2(r.width() * 0.5 * on, 3.0)), &GAMES);
+                    }
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.open(*g);
+                    }
+                }
+            });
+            ui.add_space(gap - ui.spacing().item_spacing.y);
+        }
+    }
+}
+
+fn menu(ui: &mut Ui, s: &mut Settings, moving: bool) {
+    let mut on = moving;
+    if ui.checkbox(&mut on, "Animations").changed() {
+        s.motion = Some(on);
+    }
+    ui.menu_button("Theme", |ui| {
+        for (name, v) in [("Dark", Some(true)), ("Light", Some(false)), ("Like the system", None)] {
+            ui.radio_value(&mut s.dark, v, name);
+        }
+    });
+    ui.separator();
+    ui.label(RichText::new(format!("HexaGames {}", env!("CARGO_PKG_VERSION"))).weak().small());
+}
+
+/// The picture of a game in the list.
+fn picture(paint: &egui::Painter, a: &Art, g: Game, r: Rect, p: &Palette) {
+    let c = p.accent;
+    let u = r.width() / 12.0;
+    let cell = |x: f32, y: f32, w: f32, h: f32, c: Color32| {
+        paint.rect_filled(Rect::from_min_size(r.min + vec2(x, y) * u, vec2(w, h) * u), u * 0.5, c);
+    };
+    match g {
+        Game::Chess => a.plain(paint, 1, r.expand(u), c),
+        Game::Solitaire => a.sign(paint, art::SPADE, r.shrink(u * 0.5), c),
+        Game::Mines => a.sign(paint, art::MINE, r, c),
+        Game::Sudoku => {
+            for i in 0..9 {
+                let (x, y) = ((i % 3) as f32, (i / 3) as f32);
+                cell(1.0 + x * 3.5, 1.0 + y * 3.5, 3.0, 3.0, if i % 4 == 0 { c } else { c.gamma_multiply(0.35) });
+            }
+        }
+        Game::Tiles => {
+            for (i, f) in [0.35, 0.6, 0.6, 1.0].into_iter().enumerate() {
+                cell(1.0 + (i % 2) as f32 * 5.25, 1.0 + (i / 2) as f32 * 5.25, 4.75, 4.75, c.gamma_multiply(f));
+            }
+        }
+        Game::Snake => {
+            for (x, y, w, h) in [(1.0, 2.0, 7.0, 2.0), (6.0, 2.0, 2.0, 5.0), (1.0, 5.0, 7.0, 2.0), (1.0, 5.0, 2.0, 5.0), (1.0, 8.0, 7.0, 2.0)] {
+                cell(x, y, w, h, c);
+            }
+            paint.circle_filled(r.min + vec2(10.2, 9.0) * u, u, c.gamma_multiply(0.6));
+        }
+    }
+}
+
+impl eframe::App for Games {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+impl Drop for Games {
+    fn drop(&mut self) {
+        self.store();
+    }
+}

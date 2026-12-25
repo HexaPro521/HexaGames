@@ -1,0 +1,12 @@
+//! The games. `rules_*` know nothing about the window; the others show them.
+
+pub mod cards;
+pub mod chess;
+pub mod mines;
+pub mod rules_cards;
+pub mod rules_chess;
+pub mod rules_small;
+pub mod rules_sudoku;
+pub mod snake;
+pub mod sudoku;
+pub mod tiles;
