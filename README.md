@@ -10,6 +10,7 @@ Seven games in one app, for Windows and the browser. No ads, no account, nothing
 | Mines | Click opens, the right button (or F) sets flags. A click on a number with all its flags opens the rest around it |
 | 2048 | Arrow keys, WASD or swiping |
 | Snake | Arrow keys, WASD or swiping. Space pauses |
+| Blocks | Arrow keys move and turn, Space drops, P pauses. On a phone: wipe to move, tap to turn, flick down to drop |
 | Four in a row | Click a column, or use the arrow keys. Against the computer on three levels, or for two players |
 
 Ctrl+Z takes a move back in chess, solitaire, sudoku, 2048 and four in a row. Esc goes to the list, F11 fills the screen.

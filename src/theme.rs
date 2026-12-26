@@ -36,3 +36,5 @@ pub fn tile(v: u32) -> (Color32, Color32) {
 pub const SNAKE_HEAD: Color32 = hex(0x67E8F9);
 pub const SNAKE_BODY: Color32 = hex(0x3BA9BD);
 pub const SNAKE_FOOD: Color32 = hex(0xE05BEF);
+/// The seven falling blocks.
+pub const BLOCKS: [Color32; 7] = [hex(0x67E8F9), hex(0xF5C451), hex(0xC06BF0), hex(0x7EDC8A), hex(0xF47B8F), hex(0x7AA5EE), hex(0xF5A05B)];

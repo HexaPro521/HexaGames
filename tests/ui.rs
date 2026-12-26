@@ -245,6 +245,40 @@ fn tiles_and_snake() {
 }
 
 #[test]
+fn blocks_fall_and_are_kept() {
+    let (mut h, saved) = start_with(None, (960.0, 760.0));
+    click(&mut h, "Blocks");
+    let x = |h: &H| h.state().save.blocks.as_ref().unwrap().game.piece.x;
+    let before = x(&h);
+    h.run_steps(40);
+    assert!(!h.state().save.blocks.as_ref().unwrap().on);
+    click(&mut h, "Start");
+    key(&mut h, Key::ArrowLeft);
+    assert_eq!(x(&h), before - 1);
+    key(&mut h, Key::ArrowUp);
+    assert_eq!(h.state().save.blocks.as_ref().unwrap().game.piece.turn, 1);
+    key(&mut h, Key::Space);
+    for i in 0..4 {
+        for _ in 0..i {
+            key(&mut h, Key::ArrowRight);
+        }
+        key(&mut h, Key::Space);
+    }
+    shot(&mut h, "blocks");
+    let g = h.state().save.blocks.as_ref().unwrap().game.clone();
+    assert!(g.score > 50 && g.cells.iter().filter(|c| **c > 0).count() == 20);
+    // Leaving pauses it, and it is there again after a new start.
+    key(&mut h, Key::Escape);
+    h.state_mut().store();
+    let old = saved.borrow().clone();
+    let (mut h, _) = start_with(Some(old), (960.0, 760.0));
+    click(&mut h, "Blocks");
+    h.run_steps(60);
+    let b = h.state().save.blocks.as_ref().unwrap();
+    assert!(!b.on && b.game.cells == g.cells);
+}
+
+#[test]
 fn four_in_a_row() {
     let (mut h, saved) = start_with(None, (1000.0, 720.0));
     click(&mut h, "Four in a row");
@@ -282,7 +316,7 @@ fn small_and_light() {
     h.state_mut().save.settings.dark = Some(false);
     h.run_steps(3);
     shot(&mut h, "small-list");
-    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four] {
+    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks] {
         h.state_mut().open(g);
         h.run_steps(3);
         shot(&mut h, &format!("small-{g:?}"));

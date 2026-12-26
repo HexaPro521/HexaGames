@@ -1,9 +1,11 @@
 //! The games. `rules_*` know nothing about the window; the others show them.
 
+pub mod blocks;
 pub mod cards;
 pub mod chess;
 pub mod four;
 pub mod mines;
+pub mod rules_blocks;
 pub mod rules_cards;
 pub mod rules_chess;
 pub mod rules_four;
