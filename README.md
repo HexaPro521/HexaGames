@@ -1,12 +1,13 @@
 # HexaGames
 
-Seven games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
+Nine games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
 
 | Game | How to play |
 |---|---|
 | Chess | Click or drag the pieces. Against the computer on three levels, or for two players on one screen |
 | Solitaire | Click a card to send it to a fitting place, or drag it. Space turns the stock; one or three cards at a time |
 | Sudoku | Arrow keys and numbers, or the buttons below. N switches to small numbers. Every puzzle has exactly one solution |
+| Guess the word | Five letters, six tries. A new word every day, the same for everybody, and as many others as you like |
 | Mines | Click opens, the right button (or F) sets flags. A click on a number with all its flags opens the rest around it |
 | 2048 | Arrow keys, WASD or swiping |
 | Snake | Arrow keys, WASD or swiping. Space pauses |

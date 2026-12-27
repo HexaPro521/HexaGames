@@ -1,7 +1,7 @@
 //! The window: the list of games, the bar above each of them, and what is saved.
 
 use crate::art::{self, Art};
-use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, mines::Mines, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame};
+use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, mines::Mines, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
 use crate::rng::Rng;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
 use hexa_ui::{GAMES, Palette};
@@ -18,12 +18,14 @@ pub enum Game {
     Snake,
     Four,
     Blocks,
+    Word,
 }
-pub const ALL: [(Game, &str, &str); 8] = [
+pub const ALL: [(Game, &str, &str); 9] = [
     (Game::Chess, "Chess", "Against the computer or a friend"),
     (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),
     (Game::Sudoku, "Sudoku", "Three levels, always solvable"),
+    (Game::Word, "Guess the word", "A new one every day"),
     (Game::Mines, "Mines", "Find them all without a bang"),
     (Game::Tiles, "2048", "Join equal tiles"),
     (Game::Blocks, "Blocks", "Fill whole rows before they pile up"),
@@ -39,6 +41,9 @@ impl Stats {
     }
     pub fn add(&mut self, k: &str) {
         *self.0.entry(k.into()).or_default() += 1;
+    }
+    pub fn set(&mut self, k: &str, v: u32) {
+        self.0.insert(k.into(), v);
     }
     pub fn most(&mut self, k: &str, v: u32) {
         let e = self.0.entry(k.into()).or_default();
@@ -80,6 +85,7 @@ pub struct Save {
     pub tiles: Option<TileGame>,
     pub four: Option<FourGame>,
     pub blocks: Option<BlocksGame>,
+    pub word: Option<WordGame>,
 }
 
 /// What a game gets from the window.
@@ -211,6 +217,7 @@ impl Games {
         save.tiles = save.tiles.filter(|t| t.tiles.whole());
         save.four = save.four.and_then(FourGame::ready);
         save.blocks = save.blocks.filter(|b| b.game.whole());
+        save.word = save.word.and_then(WordGame::ready);
         Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None }
     }
     pub fn open(&mut self, g: Game) {
@@ -235,6 +242,7 @@ impl Games {
                 s.four.get_or_insert_with(|| FourGame::new(Some(1), 1));
             }
             Game::Blocks => s.blocks.get_or_insert_with(|| BlocksGame::new(r)).on = false,
+            Game::Word => s.word.get_or_insert_with(|| WordGame::new(today())).wake(today()),
             Game::Snake => self.snake.pause(),
         }
         self.page = Some(g);
@@ -285,7 +293,7 @@ impl Games {
         let mut home = false;
         let page = self.page;
         {
-            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks } = &mut self.save;
+            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word } = &mut self.save;
             let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, moving, now };
             let mut game: Option<&mut dyn Play> = match page {
                 None => None,
@@ -296,6 +304,7 @@ impl Games {
                 Some(Game::Tiles) => tiles.as_mut().map(|g| g as _),
                 Some(Game::Four) => four.as_mut().map(|g| g as _),
                 Some(Game::Blocks) => blocks.as_mut().map(|g| g as _),
+                Some(Game::Word) => word.as_mut().map(|g| g as _),
                 Some(Game::Snake) => Some(&mut self.snake as _),
             };
             Panel::top("top").frame(Frame::new().inner_margin(Margin::symmetric(16, 10)).fill(p.panel)).show(ui, |ui| {
@@ -356,6 +365,7 @@ impl Games {
             Game::Tiles => (s.tiles.as_ref().is_some_and(TileGame::going), best("2048")),
             Game::Four => (s.four.as_ref().is_some_and(FourGame::going), wins("four-won")),
             Game::Blocks => (s.blocks.as_ref().is_some_and(BlocksGame::going), best("blocks")),
+            Game::Word => (s.word.as_ref().is_some_and(|w| w.going() && (w.is_free || w.day == today())), wins("word-won")),
             Game::Snake => (false, best("snake")),
         };
         if going { ("Continue".into(), true) } else { (t, false) }
@@ -439,6 +449,13 @@ fn picture(paint: &egui::Painter, a: &Art, g: Game, r: Rect, p: &Palette) {
         Game::Blocks => {
             for (x, y, f) in [(4.25, 1.0, 1.0), (4.25, 4.25, 1.0), (7.5, 4.25, 1.0), (1.0, 7.5, 0.35), (4.25, 7.5, 0.35), (7.5, 7.5, 0.35)] {
                 cell(x, y, 3.0, 3.0, c.gamma_multiply(f));
+            }
+        }
+        Game::Word => {
+            for i in 0..9 {
+                let (x, y) = ((i % 3) as f32, (i / 3) as f32);
+                let f = if y == 2.0 || i == 3 { 1.0 } else if i == 1 || i == 5 { 0.6 } else { 0.3 };
+                cell(1.0 + x * 3.5, 1.0 + y * 3.5, 3.0, 3.0, c.gamma_multiply(f));
             }
         }
         Game::Snake => {

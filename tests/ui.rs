@@ -316,9 +316,58 @@ fn small_and_light() {
     h.state_mut().save.settings.dark = Some(false);
     h.run_steps(3);
     shot(&mut h, "small-list");
-    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks] {
+    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word] {
         h.state_mut().open(g);
         h.run_steps(3);
         shot(&mut h, &format!("small-{g:?}"));
     }
+}
+
+#[test]
+fn the_word_of_the_day_and_others() {
+    let (mut h, out) = start_with(None, (960.0, 760.0));
+    click(&mut h, "Guess the word");
+    let word = h.state().save.word.as_ref().unwrap().daily.word.clone();
+    let write = |h: &mut H, w: &str| {
+        for c in w.chars() {
+            key(h, Key::from_name(&c.to_ascii_uppercase().to_string()).unwrap());
+        }
+    };
+    // Too short: nothing happens.
+    write(&mut h, "sto");
+    key(&mut h, Key::Enter);
+    assert!(h.state().save.word.as_ref().unwrap().daily.tried.is_empty());
+    // The rest with the keys on the screen.
+    for k in ["N", "X", "Delete", "E", "Enter"] {
+        click(&mut h, k);
+    }
+    assert_eq!(h.state().save.word.as_ref().unwrap().daily.tried, ["stone"]);
+    // Found yesterday, so this is the second day in a row.
+    let day = h.state().save.word.as_ref().unwrap().day as u32;
+    h.state_mut().save.stats.set("word-day", day - 1);
+    h.state_mut().save.stats.set("word-row", 1);
+    write(&mut h, "crane");
+    key(&mut h, Key::Enter);
+    write(&mut h, &word);
+    key(&mut h, Key::Enter);
+    h.get_by_label("Found! 2 days in a row");
+    shot(&mut h, "word");
+    write(&mut h, "after");
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().save.word.as_ref().unwrap().daily.tried.len(), 3);
+
+    // Another word, lost, does not end the row.
+    click(&mut h, "Another");
+    let word = h.state().save.word.as_ref().unwrap().free.as_ref().unwrap().word.clone();
+    for w in hexagames::games::rules_word::words().into_iter().filter(|w| *w != word).take(6) {
+        write(&mut h, w);
+        key(&mut h, Key::Enter);
+    }
+    h.get_by_label(&format!("The word was {}", word.to_uppercase()));
+    assert_eq!(h.state().save.stats.get("word-row"), 2);
+    click(&mut h, "Word of the day");
+    h.get_by_label("Found! 2 days in a row");
+    h.state_mut().store();
+    let (h, _) = start_with(Some(out.borrow().clone()), (960.0, 760.0));
+    assert!(h.state().save.word.as_ref().unwrap().daily.won());
 }

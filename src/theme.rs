@@ -33,6 +33,9 @@ pub fn tile(v: u32) -> (Color32, Color32) {
     let k = v.max(2).ilog2() as usize - 1;
     (hex(ALL[k.min(10)]), if k < 5 { hex(0x1F1F23) } else { Color32::WHITE })
 }
+/// Letters at the right place, and letters that belong elsewhere.
+pub const WORD_RIGHT: Color32 = hex(0x2E8B57);
+pub const WORD_ELSEWHERE: Color32 = hex(0xB07A12);
 pub const SNAKE_HEAD: Color32 = hex(0x67E8F9);
 pub const SNAKE_BODY: Color32 = hex(0x3BA9BD);
 pub const SNAKE_FOOD: Color32 = hex(0xE05BEF);

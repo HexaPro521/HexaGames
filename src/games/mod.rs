@@ -11,6 +11,8 @@ pub mod rules_chess;
 pub mod rules_four;
 pub mod rules_small;
 pub mod rules_sudoku;
+pub mod rules_word;
 pub mod snake;
 pub mod sudoku;
 pub mod tiles;
+pub mod word;
