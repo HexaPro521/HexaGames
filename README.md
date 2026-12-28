@@ -24,3 +24,9 @@ in the browser. A game of snake is not kept after closing.
     cargo run --release
     cargo test
     ./web/build.sh
+
+## Licence
+
+HexaGames is free and open source under the [BSD Zero Clause License](LICENSE): use it, change it, share it or sell it, for any
+purpose. Naming the author is welcome, but not needed. Libraries and fonts by other people keep their own licences, which are
+in [THIRD-PARTY.txt](THIRD-PARTY.txt); pass that file on with the app.
