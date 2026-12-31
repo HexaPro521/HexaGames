@@ -34,7 +34,7 @@ pub fn start() {
             Ok(()) => ready(),
             Err(e) => {
                 web_sys::console::error_1(&e);
-                failed("HexaGames cannot draw here. It needs WebGPU or WebGL 2; turn on hardware acceleration in the browser's settings.");
+                failed("HexaGames cannot draw here. It needs WebGL; turn on hardware acceleration in the browser's settings.");
             }
         }
     });

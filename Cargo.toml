@@ -8,15 +8,17 @@ description = "HexaGames - a collection of games"
 [dependencies]
 hexa-ui = { path = "vendor/hexa-ui" }
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "wasmbind"] }
-eframe = "0.38.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = "0.38.1"
 cpal = "0.18"
 rfd = "0.18.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# Not wgpu: its WebGL drawing fails in Safari on iPhones. This is also smaller.
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "web_screen_reader"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
