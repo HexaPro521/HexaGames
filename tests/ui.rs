@@ -264,6 +264,8 @@ fn tiles_and_snake() {
     assert_ne!(h.state().save.tiles.as_ref().unwrap().tiles, before);
     key(&mut h, Key::Escape);
     assert_eq!(h.state().page, None);
+    h.get_by_label("Snake").scroll_to_me();
+    h.run_steps(20);
     click(&mut h, "Snake");
     h.state_mut().snake.snake.as_mut().unwrap().food = (12, 8);
     h.run_steps(20);
@@ -282,6 +284,8 @@ fn tiles_and_snake() {
 #[test]
 fn blocks_fall_and_are_kept() {
     let (mut h, saved) = start_with(None, (960.0, 760.0));
+    h.get_by_label("Blocks").scroll_to_me();
+    h.run_steps(20);
     click(&mut h, "Blocks");
     let x = |h: &H| h.state().save.blocks.as_ref().unwrap().game.piece.x;
     let before = x(&h);
@@ -307,6 +311,8 @@ fn blocks_fall_and_are_kept() {
     h.state_mut().store();
     let old = saved.borrow().clone();
     let (mut h, _) = start_with(Some(old), (960.0, 760.0));
+    h.get_by_label("Blocks").scroll_to_me();
+    h.run_steps(20);
     click(&mut h, "Blocks");
     h.run_steps(60);
     let b = h.state().save.blocks.as_ref().unwrap();
@@ -351,7 +357,7 @@ fn small_and_light() {
     h.state_mut().save.settings.dark = Some(false);
     h.run_steps(3);
     shot(&mut h, "small-list");
-    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word, Game::Picture] {
+    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word, Game::Picture, Game::Tubes, Game::Sliding, Game::Lamps] {
         h.state_mut().open(g);
         h.run_steps(3);
         shot(&mut h, &format!("small-{g:?}"));
@@ -552,4 +558,39 @@ fn puzzles_of_the_day() {
     assert_eq!(stats.day("sudoku", day), 2);
     assert_eq!(stats.day("sudoku", day - 3), 2);
     assert_eq!(stats.day("sudoku", day + 2), 1);
+}
+
+#[test]
+fn lamps_tiles_and_tubes() {
+    let mut h = start();
+    click(&mut h, "Lamps");
+    shot(&mut h, "lamps");
+    while let Some(i) = h.state().save.lamps.as_ref().unwrap().lamps.hint() {
+        let on = h.state().save.lamps.as_ref().unwrap().lamps.on[i];
+        click(&mut h, &format!("Lamp {}{}", i + 1, if on { ", on" } else { "" }));
+    }
+    assert!(h.state().save.stats.get("lamps-won") == 1 && h.state().save.stats.get("lamps-5") > 0);
+    key(&mut h, Key::Escape);
+
+    click(&mut h, "Sliding tiles");
+    shot(&mut h, "sliding");
+    let g = h.state_mut().save.sliding.as_mut().unwrap();
+    g.tiles.cells = (1..=12).chain([0, 13, 14, 15]).collect();
+    h.run_steps(2);
+    key(&mut h, Key::ArrowLeft);
+    click(&mut h, "Tile 15");
+    assert!(h.state().save.sliding.as_ref().unwrap().tiles.done() && h.state().save.stats.get("sliding-4") == 2);
+    key(&mut h, Key::Escape);
+
+    click(&mut h, "Colour tubes");
+    shot(&mut h, "tubes");
+    let way = h.state().save.tubes.as_ref().unwrap().water.way(20_000).unwrap();
+    click(&mut h, "Hint");
+    shot(&mut h, "tubes-hint");
+    for (a, b) in way {
+        click(&mut h, &format!("Tube {}", a + 1));
+        click(&mut h, &format!("Tube {}", b + 1));
+    }
+    assert!(h.state().save.tubes.as_ref().unwrap().water.done() && h.state().save.stats.get("tubes-won") == 1);
+    shot(&mut h, "tubes-done");
 }

@@ -1,7 +1,7 @@
 //! The window: the list of games, the bar above each of them, and what is saved.
 
 use crate::art::{self, Art};
-use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
+use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, quick::{LampGame, SlideGame, TubeGame}, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
 use crate::rng::Rng;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
 use hexa_ui::{GAMES, Palette};
@@ -21,8 +21,11 @@ pub enum Game {
     Word,
     Picture,
     Mahjong,
+    Tubes,
+    Sliding,
+    Lamps,
 }
-pub const ALL: [(Game, &str, &str); 11] = [
+pub const ALL: [(Game, &str, &str); 14] = [
     (Game::Chess, "Chess", "Against the computer or a friend"),
     (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),
@@ -31,6 +34,9 @@ pub const ALL: [(Game, &str, &str); 11] = [
     (Game::Word, "Guess the word", "A new one every day"),
     (Game::Picture, "Picture puzzle", "Numbers tell what to fill in"),
     (Game::Mines, "Mines", "Find them all without a bang"),
+    (Game::Tubes, "Colour tubes", "Pour until each has one colour"),
+    (Game::Sliding, "Sliding tiles", "Bring the numbers in order"),
+    (Game::Lamps, "Lamps", "Switch them all off"),
     (Game::Tiles, "2048", "Join equal tiles"),
     (Game::Blocks, "Blocks", "Fill whole rows before they pile up"),
     (Game::Snake, "Snake", "Eat, grow, do not bite yourself"),
@@ -116,6 +122,9 @@ pub struct Save {
     pub word: Option<WordGame>,
     pub picture: Option<PictureGame>,
     pub mahjong: Option<Mahjong>,
+    pub tubes: Option<TubeGame>,
+    pub sliding: Option<SlideGame>,
+    pub lamps: Option<LampGame>,
 }
 
 /// What a game gets from the window.
@@ -279,6 +288,9 @@ impl Games {
         save.word = save.word.and_then(WordGame::ready);
         save.picture = save.picture.filter(|p| p.board.whole());
         save.mahjong = save.mahjong.filter(|m| m.table.whole());
+        save.tubes = save.tubes.filter(TubeGame::whole);
+        save.sliding = save.sliding.filter(|s| s.tiles.whole());
+        save.lamps = save.lamps.filter(|l| l.lamps.whole());
         Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, narrow: false, said: None }
     }
     pub fn open(&mut self, g: Game) {
@@ -311,6 +323,15 @@ impl Games {
                 // The tall pile where there is little room.
                 let pile = if self.narrow { 1 } else { 0 };
                 s.mahjong.get_or_insert_with(|| Mahjong::new(r, pile));
+            }
+            Game::Tubes => {
+                s.tubes.get_or_insert_with(|| TubeGame::new(r, 5));
+            }
+            Game::Sliding => {
+                s.sliding.get_or_insert_with(|| SlideGame::new(r, 4));
+            }
+            Game::Lamps => {
+                s.lamps.get_or_insert_with(|| LampGame::new(r, 5));
             }
             Game::Snake => self.snake.pause(),
         }
@@ -363,7 +384,7 @@ impl Games {
         let mut home = false;
         let page = self.page;
         {
-            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word, picture, mahjong } = &mut self.save;
+            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word, picture, mahjong, tubes, sliding, lamps } = &mut self.save;
             let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, moving, now };
             let mut game: Option<&mut dyn Play> = match page {
                 None => None,
@@ -377,6 +398,9 @@ impl Games {
                 Some(Game::Word) => word.as_mut().map(|g| g as _),
                 Some(Game::Picture) => picture.as_mut().map(|g| g as _),
                 Some(Game::Mahjong) => mahjong.as_mut().map(|g| g as _),
+                Some(Game::Tubes) => tubes.as_mut().map(|g| g as _),
+                Some(Game::Sliding) => sliding.as_mut().map(|g| g as _),
+                Some(Game::Lamps) => lamps.as_mut().map(|g| g as _),
                 Some(Game::Snake) => Some(&mut self.snake as _),
             };
             let before = game.as_ref().map(|g| g.heard());
@@ -445,6 +469,9 @@ impl Games {
             Game::Word => (s.word.as_ref().is_some_and(|w| w.going() && (w.is_free || w.day == today())), wins("word-won")),
             Game::Picture => (s.picture.as_ref().is_some_and(PictureGame::going), wins("picture-won")),
             Game::Mahjong => (s.mahjong.as_ref().is_some_and(Mahjong::going), wins("mahjong-won")),
+            Game::Tubes => (s.tubes.as_ref().is_some_and(TubeGame::going), wins("tubes-won")),
+            Game::Sliding => (s.sliding.as_ref().is_some_and(SlideGame::going), wins("sliding-won")),
+            Game::Lamps => (s.lamps.as_ref().is_some_and(LampGame::going), wins("lamps-won")),
             Game::Snake => (false, best("snake")),
         };
         if going { ("Continue".into(), true) } else { (t, false) }
@@ -518,6 +545,22 @@ fn picture(paint: &egui::Painter, a: &Art, g: Game, r: Rect, p: &Palette) {
         Game::Tiles => {
             for (i, f) in [0.35, 0.6, 0.6, 1.0].into_iter().enumerate() {
                 cell(1.0 + (i % 2) as f32 * 5.25, 1.0 + (i / 2) as f32 * 5.25, 4.75, 4.75, c.gamma_multiply(f));
+            }
+        }
+        Game::Tubes => {
+            for (x, high) in [(1.0, 7.0), (4.5, 3.0), (8.0, 5.0)] {
+                cell(x, 1.0, 2.6, 10.0, c.gamma_multiply(0.3));
+                cell(x, 11.0 - high, 2.6, high, c);
+            }
+        }
+        Game::Sliding => {
+            for i in 0..8 {
+                cell(1.0 + (i % 3) as f32 * 3.4, 1.0 + (i / 3) as f32 * 3.4, 3.0, 3.0, c.gamma_multiply(0.35 + i as f32 * 0.09));
+            }
+        }
+        Game::Lamps => {
+            for i in 0..9 {
+                cell(1.0 + (i % 3) as f32 * 3.4, 1.0 + (i / 3) as f32 * 3.4, 3.0, 3.0, c.gamma_multiply(if [1, 3, 4, 5, 7].contains(&i) { 1.0 } else { 0.3 }));
             }
         }
         Game::Four => {

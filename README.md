@@ -1,6 +1,6 @@
 # HexaGames
 
-Eleven games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
+Fourteen games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
 
 | Game | How to play |
 |---|---|
@@ -11,6 +11,9 @@ Eleven games in one app, for Windows and the browser. No ads, no account, nothin
 | Guess the word | Five letters, six tries. A new word every day, the same for everybody, and as many others as you like |
 | Picture puzzle | The numbers are the runs of filled squares in each line. Click or draw to fill, the right button (or X) sets crosses. Three sizes, never a need to guess |
 | Mines | Click opens, the right button (or F) sets flags. A click on a number with all its flags opens the rest around it |
+| Colour tubes | Click a tube, then the one to pour into. Water goes onto its own colour or into an empty tube. Three sizes, every game can be solved |
+| Sliding tiles | Click a tile in line with the hole, use the arrow keys or swipe. Three sizes |
+| Lamps | A click switches a lamp and its neighbours. Switch all off. Three sizes, with hints |
 | 2048 | Arrow keys, WASD or swiping |
 | Snake | Arrow keys, WASD or swiping. Space pauses |
 | Blocks | Arrow keys move and turn, Space drops, P pauses. On a phone: wipe to move, tap to turn, flick down to drop |
