@@ -462,3 +462,64 @@ fn the_word_of_the_day_and_others() {
     let (h, _) = start_with(Some(out.borrow().clone()), (960.0, 760.0));
     assert!(h.state().save.word.as_ref().unwrap().daily.won());
 }
+
+#[test]
+fn mahjong_by_clicks() {
+    use hexagames::games::rules_mahjong::name;
+    let (mut h, out) = start_with(None, (1100.0, 760.0));
+    click(&mut h, "Mahjong");
+    shot(&mut h, "mahjong");
+    let label = |h: &H, i: usize| format!("{}, tile {}", name(h.state().save.mahjong.as_ref().unwrap().table.faces[i]), i + 1);
+    let left = |h: &H| h.state().save.mahjong.as_ref().unwrap().table.left();
+    let (a, b) = h.state().save.mahjong.as_ref().unwrap().table.pairs()[0];
+    // Picked, put back, picked again, and the pair is gone.
+    for i in [a, a, a] {
+        let l = label(&h, i);
+        click(&mut h, &l);
+    }
+    assert_eq!((h.state().save.mahjong.as_ref().unwrap().pick, h.state().said), (Some(a), Some("click")));
+    shot(&mut h, "mahjong-pick");
+    let l = label(&h, b);
+    click(&mut h, &l);
+    assert_eq!((left(&h), h.state().said), (142, Some("pop")));
+    click(&mut h, "Undo");
+    assert_eq!(left(&h), 144);
+    click(&mut h, "Hint");
+    shot(&mut h, "mahjong-hint");
+    // The small pile to its end, with shuffling and going back where it is needed.
+    click(&mut h, "New game");
+    h.get_by_label("Small").click();
+    h.run_steps(4);
+    assert_eq!(left(&h), 72);
+    for _ in 0..400 {
+        if left(&h) == 0 {
+            break;
+        }
+        match h.state().save.mahjong.as_ref().unwrap().table.pairs().first().copied() {
+            Some((a, b)) => {
+                for i in [a, b] {
+                    let l = label(&h, i);
+                    click(&mut h, &l);
+                }
+            }
+            None => click(&mut h, "Shuffle"),
+        }
+    }
+    assert_eq!((left(&h), h.state().save.stats.get("mahjong-won"), h.state().said), (0, 1, Some("win")));
+    click(&mut h, "Play again");
+    assert_eq!(left(&h), 72);
+    // On a phone the tall pile comes first, with tiles that a finger can hit.
+    let (mut h, _) = start_with(None, (390.0, 844.0));
+    h.state_mut().open(Game::Mahjong);
+    h.run_steps(3);
+    let t = h.state().save.mahjong.as_ref().unwrap().table.clone();
+    let l = label(&h, t.open()[0]);
+    let r = h.get_by_label(&l).rect();
+    assert!(t.pile == 1 && r.width() > 38.0 && r.height() > 50.0, "{r}");
+    for t in ["All games", "Undo", "Hint", "New game"] {
+        let r = h.get_by_label(t).rect();
+        assert!(r.left() >= 0.0 && r.right() <= 390.0, "{t} {r}");
+    }
+    shot(&mut h, "mahjong-phone");
+    let _ = out;
+}

@@ -1,11 +1,12 @@
 # HexaGames
 
-Ten games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
+Eleven games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
 
 | Game | How to play |
 |---|---|
 | Chess | Click or drag the pieces. Against the computer on three levels, or for two players on one screen |
 | Solitaire | Click a card to send it to a fitting place, or drag it. Space turns the stock; one or three cards at a time |
+| Mahjong | Take away two equal tiles that are open to the left or right and have nothing on them. Three piles, every game can be won; Hint and Shuffle help |
 | Sudoku | Arrow keys and numbers, or the buttons below. N switches to small numbers. Every puzzle has exactly one solution |
 | Guess the word | Five letters, six tries. A new word every day, the same for everybody, and as many others as you like |
 | Picture puzzle | The numbers are the runs of filled squares in each line. Click or draw to fill, the right button (or X) sets crosses. Three sizes, never a need to guess |
@@ -15,7 +16,7 @@ Ten games in one app, for Windows and the browser. No ads, no account, nothing i
 | Blocks | Arrow keys move and turn, Space drops, P pauses. On a phone: wipe to move, tap to turn, flick down to drop |
 | Four in a row | Click a column, or use the arrow keys. Against the computer on three levels, or for two players |
 
-Ctrl+Z takes a move back in chess, solitaire, sudoku, picture puzzles, 2048 and four in a row. Esc goes to the list, F11 fills the screen.
+Ctrl+Z takes a move back in chess, solitaire, mahjong, sudoku, picture puzzles, 2048 and four in a row. Esc goes to the list, F11 fills the screen.
 
 Sounds can be turned off in the menu.
 

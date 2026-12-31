@@ -1,7 +1,7 @@
 //! The window: the list of games, the bar above each of them, and what is saved.
 
 use crate::art::{self, Art};
-use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, mines::Mines, picture::PictureGame, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
+use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
 use crate::rng::Rng;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
 use hexa_ui::{GAMES, Palette};
@@ -20,11 +20,13 @@ pub enum Game {
     Blocks,
     Word,
     Picture,
+    Mahjong,
 }
-pub const ALL: [(Game, &str, &str); 10] = [
+pub const ALL: [(Game, &str, &str); 11] = [
     (Game::Chess, "Chess", "Against the computer or a friend"),
     (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),
+    (Game::Mahjong, "Mahjong", "Take the pile away in pairs"),
     (Game::Sudoku, "Sudoku", "Three levels, always solvable"),
     (Game::Word, "Guess the word", "A new one every day"),
     (Game::Picture, "Picture puzzle", "Numbers tell what to fill in"),
@@ -90,6 +92,7 @@ pub struct Save {
     pub blocks: Option<BlocksGame>,
     pub word: Option<WordGame>,
     pub picture: Option<PictureGame>,
+    pub mahjong: Option<Mahjong>,
 }
 
 /// What a game gets from the window.
@@ -231,6 +234,7 @@ pub struct Games {
     stored: String,
     check_at: f64,
     theme: Option<Option<bool>>,
+    narrow: bool,
     /// The last sound, for tests.
     pub said: Option<&'static str>,
 }
@@ -251,7 +255,8 @@ impl Games {
         save.blocks = save.blocks.filter(|b| b.game.whole());
         save.word = save.word.and_then(WordGame::ready);
         save.picture = save.picture.filter(|p| p.board.whole());
-        Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, said: None }
+        save.mahjong = save.mahjong.filter(|m| m.table.whole());
+        Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, narrow: false, said: None }
     }
     pub fn open(&mut self, g: Game) {
         let (s, r) = (&mut self.save, &mut self.rng);
@@ -278,6 +283,11 @@ impl Games {
             Game::Word => s.word.get_or_insert_with(|| WordGame::new(today())).wake(today()),
             Game::Picture => {
                 s.picture.get_or_insert_with(|| PictureGame::new(r, 5));
+            }
+            Game::Mahjong => {
+                // The tall pile where there is little room.
+                let pile = if self.narrow { 1 } else { 0 };
+                s.mahjong.get_or_insert_with(|| Mahjong::new(r, pile));
             }
             Game::Snake => self.snake.pause(),
         }
@@ -310,6 +320,7 @@ impl Games {
                 Some(false) => egui::ThemePreference::Light,
             });
         }
+        self.narrow = ui.available_width() < 600.0;
         let touch = ctx.input(|i| i.any_touches());
         if touch {
             hexa_ui::touch(&ctx, true);
@@ -329,7 +340,7 @@ impl Games {
         let mut home = false;
         let page = self.page;
         {
-            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word, picture } = &mut self.save;
+            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word, picture, mahjong } = &mut self.save;
             let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, moving, now };
             let mut game: Option<&mut dyn Play> = match page {
                 None => None,
@@ -342,6 +353,7 @@ impl Games {
                 Some(Game::Blocks) => blocks.as_mut().map(|g| g as _),
                 Some(Game::Word) => word.as_mut().map(|g| g as _),
                 Some(Game::Picture) => picture.as_mut().map(|g| g as _),
+                Some(Game::Mahjong) => mahjong.as_mut().map(|g| g as _),
                 Some(Game::Snake) => Some(&mut self.snake as _),
             };
             let before = game.as_ref().map(|g| g.heard());
@@ -409,6 +421,7 @@ impl Games {
             Game::Blocks => (s.blocks.as_ref().is_some_and(BlocksGame::going), best("blocks")),
             Game::Word => (s.word.as_ref().is_some_and(|w| w.going() && (w.is_free || w.day == today())), wins("word-won")),
             Game::Picture => (s.picture.as_ref().is_some_and(PictureGame::going), wins("picture-won")),
+            Game::Mahjong => (s.mahjong.as_ref().is_some_and(Mahjong::going), wins("mahjong-won")),
             Game::Snake => (false, best("snake")),
         };
         if going { ("Continue".into(), true) } else { (t, false) }
@@ -500,6 +513,11 @@ fn picture(paint: &egui::Painter, a: &Art, g: Game, r: Rect, p: &Palette) {
                 let (x, y) = ((i % 3) as f32, (i / 3) as f32);
                 let f = if y == 2.0 || i == 3 { 1.0 } else if i == 1 || i == 5 { 0.6 } else { 0.3 };
                 cell(1.0 + x * 3.5, 1.0 + y * 3.5, 3.0, 3.0, c.gamma_multiply(f));
+            }
+        }
+        Game::Mahjong => {
+            for (x, y, face) in [(0.6, 1.0, 4), (6.0, 1.0, 34), (3.6, 4.4, 31)] {
+                mahjong::tile(paint, Rect::from_min_size(r.min + vec2(x, y) * u, vec2(4.8, 6.4) * u), u * 0.6, face, true, false, None);
             }
         }
         Game::Picture => {

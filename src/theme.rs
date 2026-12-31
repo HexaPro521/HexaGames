@@ -18,6 +18,11 @@ pub const PIECE_DARK: Color32 = hex(0x2B2830);
 pub const CARD: Color32 = hex(0xFAFAFA);
 pub const CARD_EDGE: Color32 = hex(0xB4B4BC);
 pub const CARD_BACK: Color32 = hex(0x4A2A63);
+/// Mahjong tiles: the bamboo at their back, what lies in the shade, and signs.
+pub const MAHJONG_EDGE: Color32 = hex(0x2F8F6B);
+pub const MAHJONG_SHADE: Color32 = hex(0x3A3344);
+pub const MAHJONG_BLUE: Color32 = hex(0x1D5FBF);
+pub const MAHJONG_SUN: Color32 = hex(0xE39A1C);
 pub const SUIT_BLACK: Color32 = hex(0x26262B);
 pub const SUIT_RED: Color32 = hex(0xC62828);
 
