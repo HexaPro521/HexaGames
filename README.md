@@ -1,6 +1,6 @@
 # HexaGames
 
-Nine games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
+Ten games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
 
 | Game | How to play |
 |---|---|
@@ -8,13 +8,14 @@ Nine games in one app, for Windows and the browser. No ads, no account, nothing 
 | Solitaire | Click a card to send it to a fitting place, or drag it. Space turns the stock; one or three cards at a time |
 | Sudoku | Arrow keys and numbers, or the buttons below. N switches to small numbers. Every puzzle has exactly one solution |
 | Guess the word | Five letters, six tries. A new word every day, the same for everybody, and as many others as you like |
+| Picture puzzle | The numbers are the runs of filled squares in each line. Click or draw to fill, the right button (or X) sets crosses. Three sizes, never a need to guess |
 | Mines | Click opens, the right button (or F) sets flags. A click on a number with all its flags opens the rest around it |
 | 2048 | Arrow keys, WASD or swiping |
 | Snake | Arrow keys, WASD or swiping. Space pauses |
 | Blocks | Arrow keys move and turn, Space drops, P pauses. On a phone: wipe to move, tap to turn, flick down to drop |
 | Four in a row | Click a column, or use the arrow keys. Against the computer on three levels, or for two players |
 
-Ctrl+Z takes a move back in chess, solitaire, sudoku, 2048 and four in a row. Esc goes to the list, F11 fills the screen.
+Ctrl+Z takes a move back in chess, solitaire, sudoku, picture puzzles, 2048 and four in a row. Esc goes to the list, F11 fills the screen.
 
 Games, scores and best times are kept by themselves: on Windows in `%APPDATA%\HexaGames\games.json`, on the website
 in the browser. A game of snake is not kept after closing.

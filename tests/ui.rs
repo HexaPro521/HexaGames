@@ -316,11 +316,67 @@ fn small_and_light() {
     h.state_mut().save.settings.dark = Some(false);
     h.run_steps(3);
     shot(&mut h, "small-list");
-    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word] {
+    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word, Game::Picture] {
         h.state_mut().open(g);
         h.run_steps(3);
         shot(&mut h, &format!("small-{g:?}"));
     }
+}
+
+#[test]
+fn picture_puzzles_by_strokes() {
+    let (mut h, out) = start_with(None, (960.0, 760.0));
+    click(&mut h, "Picture puzzle");
+    let b = h.state().save.picture.as_ref().unwrap().board.clone();
+    let name = |i: usize, t: &str| format!("Row {} column {}: {t}", i / 5 + 1, i % 5 + 1);
+    // A click fills, the next one clears, and X makes crosses.
+    click(&mut h, &name(0, "open"));
+    click(&mut h, &name(0, "filled"));
+    key(&mut h, Key::X);
+    click(&mut h, &name(0, "open"));
+    h.get_by_label(&name(0, "crossed"));
+    key(&mut h, Key::X);
+    for _ in 0..3 {
+        click(&mut h, "Undo");
+    }
+    assert!(h.state().save.picture.as_ref().unwrap().board.marks.iter().all(|m| *m == 0));
+    // One stroke over a whole row, taken back at once.
+    let at = |h: &H, i: usize| h.get_by_label(&name(i, "open")).rect().center();
+    let (from, to) = (at(&h, 5), at(&h, 9));
+    h.drag_at(from);
+    h.run_steps(1);
+    for k in 1..=8 {
+        h.hover_at(from + (to - from) * k as f32 / 8.0);
+        h.run_steps(1);
+    }
+    h.drop_at(to);
+    h.run_steps(2);
+    assert_eq!(h.state().save.picture.as_ref().unwrap().board.marks[5..10], [1; 5]);
+    shot(&mut h, "picture");
+    click(&mut h, "Undo");
+    for i in (0..25).filter(|i| b.answer[*i]) {
+        assert!(!h.state().save.picture.as_ref().unwrap().board.won());
+        click(&mut h, &name(i, "open"));
+    }
+    assert!(h.state().save.picture.as_ref().unwrap().board.won());
+    assert_eq!(h.state().save.stats.get("picture-won"), 1);
+    shot(&mut h, "picture-won");
+    click(&mut h, "New game");
+    h.get_by_label("Large").click();
+    h.run_steps(4);
+    click(&mut h, "Hint");
+    h.run_steps(30);
+    // It is there again after closing, also on a phone.
+    let (mut h, _) = start_with(Some(out.borrow().clone()), (390.0, 760.0));
+    h.state_mut().open(Game::Picture);
+    h.run_steps(3);
+    for t in ["All games", "Crosses", "Undo", "Hint", "New game"] {
+        let r = h.get_by_label(t).rect();
+        assert!(r.left() >= 0.0 && r.right() <= 390.0, "{t} {r}");
+    }
+    let b = &h.state().save.picture.as_ref().unwrap().board;
+    assert!(b.n == 15 && b.marks.iter().filter(|m| **m != 0).count() == 1);
+    shot(&mut h, "picture-phone");
 }
 
 #[test]
