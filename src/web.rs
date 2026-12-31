@@ -8,6 +8,7 @@ extern "C" {
     pub fn less_motion() -> bool;
     fn get_setting(key: &str) -> Option<String>;
     fn set_setting(key: &str, value: &str);
+    pub fn play_tones(all: &[f64]);
 }
 #[wasm_bindgen]
 extern "C" {

@@ -68,10 +68,11 @@ pub struct Settings {
     /// None follows the system.
     pub dark: Option<bool>,
     pub motion: Option<bool>,
+    pub sound: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { dark: Some(true), motion: None }
+        Settings { dark: Some(true), motion: None, sound: true }
     }
 }
 
@@ -100,7 +101,33 @@ pub struct Cx<'a> {
     pub moving: bool,
     pub now: f64,
 }
+/// What there is to hear in a game: a sound is made when one of these changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Heard {
+    /// Anything that was done.
+    pub moves: usize,
+    /// Something good that grows, such as points.
+    pub good: usize,
+    /// The sound of how it ended.
+    pub end: Option<&'static str>,
+}
+impl Heard {
+    pub fn change(&self, new: &Heard) -> Option<&'static str> {
+        match new.end {
+            Some(e) if self.end.is_none() => Some(e),
+            _ if new.good > self.good => Some("pop"),
+            _ if new.moves != self.moves => Some("click"),
+            _ => None,
+        }
+    }
+}
+pub const WIN: &str = "win";
+pub const LOSE: &str = "lose";
+/// Nobody won.
+pub const DRAW: &str = "wrong";
+
 pub trait Play {
+    fn heard(&self) -> Heard;
     /// Buttons in the bar, from the right.
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx);
     fn board(&mut self, ui: &mut Ui, cx: &mut Cx);
@@ -204,6 +231,8 @@ pub struct Games {
     stored: String,
     check_at: f64,
     theme: Option<Option<bool>>,
+    /// The last sound, for tests.
+    pub said: Option<&'static str>,
 }
 
 impl Games {
@@ -222,7 +251,7 @@ impl Games {
         save.blocks = save.blocks.filter(|b| b.game.whole());
         save.word = save.word.and_then(WordGame::ready);
         save.picture = save.picture.filter(|p| p.board.whole());
-        Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None }
+        Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, said: None }
     }
     pub fn open(&mut self, g: Game) {
         let (s, r) = (&mut self.save, &mut self.rng);
@@ -315,6 +344,7 @@ impl Games {
                 Some(Game::Picture) => picture.as_mut().map(|g| g as _),
                 Some(Game::Snake) => Some(&mut self.snake as _),
             };
+            let before = game.as_ref().map(|g| g.heard());
             Panel::top("top").frame(Frame::new().inner_margin(Margin::symmetric(16, 10)).fill(p.panel)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if game.is_some() {
@@ -334,6 +364,10 @@ impl Games {
             });
             if let Some(g) = game {
                 egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin::symmetric(16, 8)).fill(p.bg)).show(ui, |ui| g.board(ui, &mut cx));
+                if settings.sound && let Some(s) = before.and_then(|b| b.change(&g.heard())) {
+                    self.said = Some(s);
+                    crate::sound::say(s);
+                }
             }
         }
         if home {
@@ -418,6 +452,7 @@ fn menu(ui: &mut Ui, s: &mut Settings, moving: bool) {
     if ui.checkbox(&mut on, "Animations").changed() {
         s.motion = Some(on);
     }
+    ui.checkbox(&mut s.sound, "Sounds");
     ui.menu_button("Theme", |ui| {
         for (name, v) in [("Dark", Some(true)), ("Light", Some(false)), ("Like the system", None)] {
             ui.radio_value(&mut s.dark, v, name);

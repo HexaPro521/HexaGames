@@ -3,6 +3,7 @@ pub mod games;
 pub mod gpu;
 pub mod motion;
 pub mod rng;
+pub mod sound;
 pub mod theme;
 pub mod ui;
 #[cfg(target_arch = "wasm32")]

@@ -1,7 +1,7 @@
 use super::rules_chess::*;
 use crate::rng::Rng;
 use crate::theme;
-use crate::ui::{Cx, Play, bold, fit, new_game_menu, status, undo_key};
+use crate::ui::{Cx, Heard, DRAW, LOSE, WIN, Play, bold, fit, new_game_menu, status, undo_key};
 use eframe::egui::{Align2, Button, Id, Modal, Pos2, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
@@ -162,6 +162,18 @@ impl Chess {
 }
 
 impl Play for Chess {
+    fn heard(&self) -> Heard {
+        if self.all.is_empty() {
+            return Heard::default();
+        }
+        let end = end(&self.all).map(|e| match e {
+            End::Mate { white } if self.side == Side::Both || (self.side == Side::White) == white => WIN,
+            End::Mate { .. } => LOSE,
+            _ => DRAW,
+        });
+        // Taken pieces.
+        Heard { moves: self.moves.len(), good: 64 - self.now().sq.iter().filter(|p| **p != 0).count(), end }
+    }
     fn bar(&mut self, ui: &mut Ui, _: &mut Cx) {
         let mut new = None;
         new_game_menu(ui, |ui| {

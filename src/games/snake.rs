@@ -1,6 +1,6 @@
 use super::rules_small::{Dir, SNAKE, Snake};
 use crate::theme;
-use crate::ui::{Cx, Play, Swipe, direction, fit, status};
+use crate::ui::{Cx, Heard, LOSE, Play, Swipe, direction, fit, status};
 use eframe::egui::{Key, Modifiers, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 
 #[derive(Default)]
@@ -18,6 +18,9 @@ impl SnakeGame {
 }
 
 impl Play for SnakeGame {
+    fn heard(&self) -> Heard {
+        self.snake.as_ref().map_or(Heard::default(), |s| Heard { moves: 0, good: s.score() as usize, end: s.over.then_some(LOSE) })
+    }
     fn bar(&mut self, ui: &mut Ui, _: &mut Cx) {
         if ui.button("New game").clicked() {
             (self.snake, self.on) = (None, false);

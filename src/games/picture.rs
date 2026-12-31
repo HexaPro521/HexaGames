@@ -1,5 +1,5 @@
 use super::rules_picture::{CROSS, FULL, Picture};
-use crate::ui::{Cx, Play, bold, new_game_menu, status, tick, time, undo_key};
+use crate::ui::{Cx, Heard, WIN, Play, bold, new_game_menu, status, tick, time, undo_key};
 use eframe::egui::{Align2, Button, Event, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +50,10 @@ impl PictureGame {
 }
 
 impl Play for PictureGame {
+    fn heard(&self) -> Heard {
+        let b = &self.board;
+        Heard { moves: b.marks.iter().map(|m| *m as usize).sum(), good: 0, end: b.won().then_some(WIN) }
+    }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let mut new = None;
         new_game_menu(ui, |ui| {

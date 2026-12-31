@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 type H = Harness<'static, Games>;
 
 fn start_with(saved: Option<String>, size: (f32, f32)) -> (H, Rc<RefCell<String>>) {
+    hexagames::sound::SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
     let out = Rc::new(RefCell::new(String::new()));
     let o = out.clone();
     let mut h = Harness::builder().with_step_dt(0.05).with_size(vec2(size.0, size.1)).wgpu().build_eframe(move |cc| {
@@ -39,6 +40,40 @@ fn shot(h: &mut H, name: &str) {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shots");
     std::fs::create_dir_all(&d).unwrap();
     h.render().unwrap().save(d.join(format!("{name}.png"))).unwrap();
+}
+
+#[test]
+fn what_there_is_to_hear() {
+    let mut h = start();
+    click(&mut h, "Four in a row");
+    assert_eq!(h.state().said, None, "opening a game makes no sound");
+    let mut g = hexagames::games::four::FourGame::new(None, 1);
+    for c in [0, 1, 0, 1, 0] {
+        assert!(g.game.play(c));
+    }
+    h.state_mut().save.four = Some(g);
+    h.run_steps(2);
+    assert_eq!(h.state().said, None);
+    // One disc for the other side, then the fourth in a row.
+    h.get_by_label_contains("Column 3").click();
+    h.run_steps(3);
+    assert_eq!(h.state().said, Some("click"));
+    h.get_by_label_contains("Column 1").click();
+    h.run_steps(3);
+    assert_eq!(h.state().said, Some("win"));
+    // Points sound different, and nothing is heard when it is off.
+    key(&mut h, Key::Escape);
+    click(&mut h, "2048");
+    let t = h.state_mut().save.tiles.as_mut().unwrap();
+    (t.tiles.cells, t.tiles.score) = ([0; 16], 0);
+    (t.tiles.cells[0], t.tiles.cells[1]) = (2, 2);
+    h.run_steps(1);
+    key(&mut h, Key::ArrowLeft);
+    assert_eq!(h.state().said, Some("pop"));
+    h.state_mut().save.settings.sound = false;
+    h.state_mut().said = None;
+    key(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().said, None);
 }
 
 #[test]

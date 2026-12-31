@@ -1,6 +1,6 @@
 use super::rules_sudoku::*;
 use crate::rng::Rng;
-use crate::ui::{Cx, Play, bold, fit, new_game_menu, status, tick, time, undo_key};
+use crate::ui::{Cx, Heard, WIN, Play, bold, fit, new_game_menu, status, tick, time, undo_key};
 use eframe::egui::{Align2, Button, FontId, Key, Modifiers, Rect, Role, Sense, Stroke, Ui, UiBuilder, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,11 @@ impl Sudoku {
 }
 
 impl Play for Sudoku {
+    fn heard(&self) -> Heard {
+        let notes: usize = self.notes.iter().map(|n| n.count_ones() as usize).sum();
+        let now: usize = self.now.iter().enumerate().map(|(i, d)| (i + 1) * *d as usize).sum();
+        Heard { moves: now * 1000 + notes, good: 0, end: self.won().then_some(WIN) }
+    }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let mut new = None;
         new_game_menu(ui, |ui| {

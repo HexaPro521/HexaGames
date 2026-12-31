@@ -1,7 +1,7 @@
 use super::rules_word::{Hit, TRIES, any, compare, of_day, words};
 use crate::rng::Rng;
 use crate::theme;
-use crate::ui::{Cx, Play, Stats, bold, status};
+use crate::ui::{Cx, Heard, LOSE, WIN, Play, Stats, bold, status};
 use eframe::egui::{Align2, Color32, Event, FontId, Key, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +101,11 @@ impl WordGame {
 }
 
 impl Play for WordGame {
+    fn heard(&self) -> Heard {
+        let r = self.round();
+        let end = if r.won() { Some(WIN) } else { r.over().then_some(LOSE) };
+        Heard { moves: self.typed.len(), good: r.tried.len(), end }
+    }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         if ui.button("Another word").on_hover_text("As many as you like").clicked() {
             self.another(cx.rng);

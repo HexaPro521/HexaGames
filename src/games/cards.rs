@@ -1,7 +1,7 @@
 use super::rules_cards::*;
 use crate::rng::Rng;
 use crate::theme;
-use crate::ui::{Cx, Play, bold, new_game_menu, status, time, tick, undo_key};
+use crate::ui::{Cx, Heard, WIN, Play, bold, new_game_menu, status, time, tick, undo_key};
 use eframe::egui::{Align2, Button, Color32, Key, Modifiers, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -51,6 +51,10 @@ impl Cards {
 }
 
 impl Play for Cards {
+    fn heard(&self) -> Heard {
+        let t = &self.table;
+        Heard { moves: t.moves as usize, good: t.home.iter().map(Vec::len).sum(), end: t.won().then_some(WIN) }
+    }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let mut new = None;
         new_game_menu(ui, |ui| {

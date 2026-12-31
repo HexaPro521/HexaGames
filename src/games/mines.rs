@@ -1,7 +1,7 @@
 use super::rules_small::Field;
 use crate::art::{FLAG, MINE};
 use crate::theme;
-use crate::ui::{Cx, Play, bold, fit, new_game_menu, status, tick, time};
+use crate::ui::{Cx, Heard, LOSE, WIN, Play, bold, fit, new_game_menu, status, tick, time};
 use eframe::egui::{Align2, Button, Key, Modifiers, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,11 @@ impl Mines {
 }
 
 impl Play for Mines {
+    fn heard(&self) -> Heard {
+        let f = &self.field;
+        let end = if f.won() { Some(WIN) } else { f.over().then_some(LOSE) };
+        Heard { moves: f.cells.iter().map(|c| c.open as usize + c.flag as usize).sum(), good: 0, end }
+    }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let mut new = None;
         new_game_menu(ui, |ui| {

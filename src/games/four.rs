@@ -1,6 +1,6 @@
 use super::rules_four::{Four, H, W};
 use crate::theme;
-use crate::ui::{Cx, Play, fit, new_game_menu, status, undo_key};
+use crate::ui::{Cx, Heard, DRAW, LOSE, WIN, Play, fit, new_game_menu, status, undo_key};
 use eframe::egui::{Button, CursorIcon, Key, Modifiers, Pos2, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +53,15 @@ impl FourGame {
 }
 
 impl Play for FourGame {
+    fn heard(&self) -> Heard {
+        let g = &self.game;
+        let end = match g.winner() {
+            Some(w) if self.level.is_some() && w == self.computer => Some(LOSE),
+            Some(_) => Some(WIN),
+            None => g.over().then_some(DRAW),
+        };
+        Heard { moves: g.moves.len(), good: 0, end }
+    }
     fn bar(&mut self, ui: &mut Ui, _: &mut Cx) {
         new_game_menu(ui, |ui| {
             for (i, l) in LEVELS.iter().enumerate() {

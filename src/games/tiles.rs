@@ -1,7 +1,7 @@
 use super::rules_small::{Dir, Slide, Tiles};
 use crate::rng::Rng;
 use crate::theme;
-use crate::ui::{Cx, Play, Swipe, bold, direction, fit, status, undo_key};
+use crate::ui::{Cx, Heard, LOSE, Play, Swipe, bold, direction, fit, status, undo_key};
 use eframe::egui::{Align2, Button, Pos2, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +43,10 @@ impl TileGame {
 }
 
 impl Play for TileGame {
+    fn heard(&self) -> Heard {
+        let t = &self.tiles;
+        Heard { moves: t.cells.iter().enumerate().map(|(i, v)| (i + 1) * *v as usize).sum(), good: t.score as usize, end: t.stuck().then_some(LOSE) }
+    }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         if ui.button("New game").clicked() {
             *self = TileGame::new(cx.rng);

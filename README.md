@@ -17,6 +17,8 @@ Ten games in one app, for Windows and the browser. No ads, no account, nothing i
 
 Ctrl+Z takes a move back in chess, solitaire, sudoku, picture puzzles, 2048 and four in a row. Esc goes to the list, F11 fills the screen.
 
+Sounds can be turned off in the menu.
+
 Games, scores and best times are kept by themselves: on Windows in `%APPDATA%\HexaGames\games.json`, on the website
 in the browser. A game of snake is not kept after closing.
 

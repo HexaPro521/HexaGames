@@ -1,7 +1,7 @@
 use super::rules_blocks::{Blocks, H, Piece, W};
 use super::rules_small::Dir;
 use crate::theme;
-use crate::ui::{Cx, Play, Swipe, direction, fit, status};
+use crate::ui::{Cx, Heard, LOSE, Play, Swipe, direction, fit, status};
 use eframe::egui::{Align2, Color32, FontId, Key, Modifiers, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +26,10 @@ impl BlocksGame {
 }
 
 impl Play for BlocksGame {
+    fn heard(&self) -> Heard {
+        let g = &self.game;
+        Heard { moves: g.cells.iter().filter(|c| **c > 0).count(), good: g.lines as usize, end: g.over.then_some(LOSE) }
+    }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         if ui.button("New game").clicked() {
             *self = BlocksGame::new(cx.rng);
