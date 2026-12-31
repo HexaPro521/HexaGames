@@ -523,3 +523,33 @@ fn mahjong_by_clicks() {
     shot(&mut h, "mahjong-phone");
     let _ = out;
 }
+
+#[test]
+fn puzzles_of_the_day() {
+    use hexagames::games::{picture::PictureGame, sudoku::Sudoku, word::today};
+    let day = today();
+    assert_eq!(Sudoku::of_day(day).given, Sudoku::of_day(day).given);
+    assert_ne!(Sudoku::of_day(day).given, Sudoku::of_day(day + 1).given);
+    assert_eq!(PictureGame::of_day(day).board.answer, PictureGame::of_day(day).board.answer);
+    assert_ne!(PictureGame::of_day(day).board.answer, PictureGame::of_day(day + 1).board.answer);
+    let mut h = start();
+    // Yesterday's was solved.
+    h.state_mut().save.stats.day("sudoku", day - 1);
+    click(&mut h, "Sudoku");
+    click(&mut h, "New game");
+    click(&mut h, "Puzzle of the day (1 in a row)");
+    let s = h.state().save.sudoku.as_ref().unwrap();
+    assert_eq!((s.day, &s.given), (Some(day), &Sudoku::of_day(day).given));
+    shot(&mut h, "day");
+    let s = h.state_mut().save.sudoku.as_mut().unwrap();
+    s.now = s.answer.clone();
+    h.run_steps(5);
+    let stats = &h.state().save.stats;
+    assert_eq!((stats.get("sudoku-row"), stats.get("sudoku-row-best"), stats.get("sudoku-day")), (2, 2, day as u32));
+    shot(&mut h, "day-won");
+    // Once more the same day does not count again, and a gap starts anew.
+    let stats = &mut h.state_mut().save.stats;
+    assert_eq!(stats.day("sudoku", day), 2);
+    assert_eq!(stats.day("sudoku", day - 3), 2);
+    assert_eq!(stats.day("sudoku", day + 2), 1);
+}

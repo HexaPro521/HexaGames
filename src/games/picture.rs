@@ -14,6 +14,11 @@ pub struct PictureGame {
     helped: bool,
     #[serde(skip)]
     crossing: bool,
+    /// Set in the puzzle of a day.
+    #[serde(default)]
+    pub day: Option<i32>,
+    #[serde(skip)]
+    row: u32,
     #[serde(skip)]
     last: Option<f64>,
     #[serde(skip)]
@@ -27,7 +32,11 @@ pub struct PictureGame {
 
 impl PictureGame {
     pub fn new(rng: &mut crate::rng::Rng, n: usize) -> PictureGame {
-        PictureGame { board: Picture::new(n, rng), secs: 0.0, counted: false, helped: false, crossing: false, last: None, record: false, stroke: None, old: vec![] }
+        PictureGame { board: Picture::new(n, rng), secs: 0.0, counted: false, helped: false, crossing: false, day: None, row: 0, last: None, record: false, stroke: None, old: vec![] }
+    }
+    /// The one of a day, the same for everybody.
+    pub fn of_day(day: i32) -> PictureGame {
+        PictureGame { day: Some(day), ..PictureGame::new(&mut crate::rng::Rng::new(day as u64 ^ 0x91C), 10) }
     }
     pub fn going(&self) -> bool {
         self.board.marks.iter().any(|m| *m != 0) && !self.board.won()
@@ -56,17 +65,21 @@ impl Play for PictureGame {
     }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let mut new = None;
+        let day = super::word::today();
         new_game_menu(ui, |ui| {
+            if ui.button(cx.stats.day_words("picture", day)).on_hover_text("The same for everybody").clicked() {
+                new = Some(None);
+            }
             for (name, n, k) in SIZES {
                 let best = cx.stats.get(k);
                 let t = if best > 0 { format!("{name} (best {})", time(best as f64)) } else { name.to_string() };
                 if ui.button(t).on_hover_text(format!("{n} × {n}")).clicked() {
-                    new = Some(n);
+                    new = Some(Some(n));
                 }
             }
         });
         if let Some(n) = new {
-            *self = PictureGame::new(cx.rng, n);
+            *self = n.map_or_else(|| PictureGame::of_day(day), |n| PictureGame::new(cx.rng, n));
         }
         let on = !self.board.won();
         if ui.add_enabled(on, Button::new("Hint")).on_hover_text("Sets one square right. The time does not count then.").clicked() {
@@ -89,12 +102,17 @@ impl Play for PictureGame {
         if won && !self.counted {
             self.counted = true;
             cx.stats.add("picture-won");
+            if let Some(d) = self.day {
+                self.row = cx.stats.day("picture", d);
+            }
             if let Some(s) = SIZES.iter().find(|s| s.1 == n && !self.helped) {
                 self.record = cx.stats.least(s.2, self.secs as u32);
             }
         }
         let line = if won {
-            format!("Done in {}!{}", time(self.secs), if self.record { " Your best time" } else { "" })
+            format!("Done in {}!{}", time(self.secs), if self.row > 1 { format!(" {} days in a row", self.row) } else if self.record { " Your best time".into() } else { String::new() })
+        } else if !going && self.day.is_some() {
+            "Puzzle of the day: the numbers are the runs of filled squares".into()
         } else if !going {
             "The numbers are the runs of filled squares".into()
         } else {

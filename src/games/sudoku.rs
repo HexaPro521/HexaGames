@@ -25,6 +25,11 @@ pub struct Sudoku {
     pub sel: Option<usize>,
     #[serde(skip)]
     pencil: bool,
+    /// Set in the puzzle of a day.
+    #[serde(default)]
+    pub day: Option<i32>,
+    #[serde(skip)]
+    row: u32,
     #[serde(skip)]
     last: Option<f64>,
     #[serde(skip)]
@@ -34,7 +39,11 @@ pub struct Sudoku {
 impl Sudoku {
     pub fn new(rng: &mut Rng, level: usize) -> Sudoku {
         let g = make(rng, LEVELS[level].1).to_vec();
-        Sudoku { now: g.clone(), given: g, notes: vec![0; 81], level, secs: 0.0, helped: false, counted: false, answer: vec![], before: vec![], sel: None, pencil: false, last: None, record: false }.ready().unwrap()
+        Sudoku { now: g.clone(), given: g, notes: vec![0; 81], level, secs: 0.0, helped: false, counted: false, answer: vec![], before: vec![], sel: None, pencil: false, day: None, row: 0, last: None, record: false }.ready().unwrap()
+    }
+    /// The one of a day, the same for everybody.
+    pub fn of_day(day: i32) -> Sudoku {
+        Sudoku { day: Some(day), ..Sudoku::new(&mut Rng::new(day as u64 ^ 0x5D0), 1) }
     }
     /// Checks a saved game and solves it.
     pub fn ready(mut self) -> Option<Sudoku> {
@@ -84,17 +93,21 @@ impl Play for Sudoku {
     }
     fn bar(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let mut new = None;
+        let day = super::word::today();
         new_game_menu(ui, |ui| {
+            if ui.button(cx.stats.day_words("sudoku", day)).on_hover_text("The same for everybody").clicked() {
+                new = Some(None);
+            }
             for (i, (n, _, k)) in LEVELS.iter().enumerate() {
                 let best = cx.stats.get(k);
                 let t = if best > 0 { format!("{n} (best {})", time(best as f64)) } else { n.to_string() };
                 if ui.button(t).clicked() {
-                    new = Some(i);
+                    new = Some(Some(i));
                 }
             }
         });
         if let Some(l) = new {
-            *self = Sudoku::new(cx.rng, l);
+            *self = l.map_or_else(|| Sudoku::of_day(day), |l| Sudoku::new(cx.rng, l));
         }
         let can = !self.before.is_empty() && !self.won();
         if ui.add_enabled(can, Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() || (can && undo_key(ui)) {
@@ -111,11 +124,14 @@ impl Play for Sudoku {
         if won && !self.counted {
             self.counted = true;
             cx.stats.add("sudoku-won");
+            if let Some(d) = self.day {
+                self.row = cx.stats.day("sudoku", d);
+            }
             self.record = !self.helped && cx.stats.least(LEVELS[self.level].2, self.secs as u32);
         }
         let line = match won {
-            true => format!("Solved in {}!{}", time(self.secs), if self.record { " Your best time" } else { "" }),
-            _ => format!("{}   {}", LEVELS[self.level].0, time(self.secs)),
+            true => format!("Solved in {}!{}", time(self.secs), if self.row > 1 { format!(" {} days in a row", self.row) } else if self.record { " Your best time".into() } else { String::new() }),
+            _ => format!("{}   {}", if self.day.is_some() { "Puzzle of the day" } else { LEVELS[self.level].0 }, time(self.secs)),
         };
         if status(ui, cx, &line, won.then_some("Play again")) {
             *self = Sudoku::new(cx.rng, self.level);

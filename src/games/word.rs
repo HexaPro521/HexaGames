@@ -88,10 +88,12 @@ impl WordGame {
                 }
                 if over && !self.is_free {
                     // Days in a row with the word of the day found.
-                    let row = if !won { 0 } else if stats.get("word-day") as i32 == self.day - 1 { stats.get("word-row") + 1 } else { 1 };
-                    stats.set("word-row", row);
-                    stats.set("word-day", self.day as u32);
-                    stats.most("word-row-best", row);
+                    if won {
+                        stats.day("word", self.day);
+                    } else {
+                        stats.set("word-row", 0);
+                        stats.set("word-day", self.day as u32);
+                    }
                 }
             }
             c if c.is_ascii_lowercase() && self.typed.len() < 5 => self.typed.push(c),

@@ -18,6 +18,9 @@ Eleven games in one app, for Windows and the browser. No ads, no account, nothin
 
 Ctrl+Z takes a move back in chess, solitaire, mahjong, sudoku, picture puzzles, 2048 and four in a row. Esc goes to the list, F11 fills the screen.
 
+Sudoku and picture puzzles have a **puzzle of the day** under New game, the same for everybody. Like the word of the day, it
+counts how many days in a row you solved.
+
 Sounds can be turned off in the menu.
 
 Games, scores and best times are kept by themselves: on Windows in `%APPDATA%\HexaGames\games.json`, on the website

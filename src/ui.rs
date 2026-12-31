@@ -53,6 +53,29 @@ impl Stats {
         let e = self.0.entry(k.into()).or_default();
         *e = (*e).max(v);
     }
+    /// The puzzle of a day is solved. Returns how many days in a row there are by now.
+    pub fn day(&mut self, name: &str, day: i32) -> u32 {
+        let k = |s: &str| format!("{name}-{s}");
+        let last = self.get(&k("day")) as i32;
+        // One of an earlier day, or solved once more, changes nothing.
+        if day > last {
+            let row = if last == day - 1 { self.get(&k("row")) + 1 } else { 1 };
+            self.set(&k("row"), row);
+            self.set(&k("day"), day as u32);
+            self.most(&k("row-best"), row);
+        }
+        self.get(&k("row"))
+    }
+    /// The words for the puzzle of the day in a menu.
+    pub fn day_words(&self, name: &str, day: i32) -> String {
+        let last = self.get(&format!("{name}-day")) as i32;
+        let row = self.get(&format!("{name}-row"));
+        match row {
+            _ if last == day => "Puzzle of the day (solved)".into(),
+            n if n > 0 && last == day - 1 => format!("Puzzle of the day ({n} in a row)"),
+            _ => "Puzzle of the day".into(),
+        }
+    }
     /// For times: true if it is the best so far.
     pub fn least(&mut self, k: &str, v: u32) -> bool {
         let old = self.get(k);
