@@ -1,7 +1,7 @@
 use super::hill::text;
 use super::hill_view::{LOOKS, V};
 use super::race_make::Maker;
-use super::race_view::{CHOICE, Puff, Skid, View, height, paint_of};
+use super::race_view::{Bit, CHOICE, Puff, Skid, View, height, paint_of};
 use super::rules_race::{BOTS, COUNT, Car, Drive, Event, Kind, LAPS, MAKES, POINTS, Race, STEP, Setup, Track, right};
 use super::rules_tracks::{BIOMES, CUPS, LEVELS, Level, OwnMap};
 use crate::theme;
@@ -84,6 +84,7 @@ pub struct RaceGame {
     /// Where the back wheels left the road last, while they slide.
     sliding: Option<[[f32; 2]; 2]>,
     puffs: Vec<Puff>,
+    bits: Vec<Bit>,
     word: Option<(String, f32)>,
     screech: f32,
     /// Fingers on the screen. Once there was one, the gas is always on.
@@ -182,6 +183,16 @@ impl RaceGame {
             }
             Event::Jump => "jump",
             Event::Pad => "boost",
+            Event::Crash => {
+                self.shake = 0.6;
+                self.word = word("Crash!".into());
+                "crash"
+            }
+            Event::Takedown(_) => {
+                self.shake = 0.35;
+                self.word = word("Takedown!".into());
+                "crash"
+            }
             Event::Land(t) => {
                 self.shake = 0.22;
                 if t > 0.75 {
@@ -283,6 +294,32 @@ impl RaceGame {
                 let own = if !road { [0.0; 3] } else { [[0.86, 0.87, 0.9], [0.45, 0.72, 1.0], [1.0, 0.62, 0.2]][c.earned()] };
                 self.puffs.push(Puff { at: V(w[0], height(l, w[0], w[1]) + 0.25, w[1]), age: n() * 0.2, big: 0.9 + n() * 0.7, own });
             }
+            // Sparks where cars meet, and pieces that come off.
+            for b in &r.bumps {
+                let me = c.at;
+                if (b.at[0] - me[0]).hypot(b.at[1] - me[1]) > 90.0 || self.bits.len() > 170 {
+                    continue;
+                }
+                let mut n = || cx.rng.below(1000) as f32 / 1000.0;
+                let at = V(b.at[0], height(l, b.at[0], b.at[1]) + b.up + 0.6, b.at[1]);
+                for _ in 0..if cx.moving { (b.power * 0.5).min(9.0) as usize } else { 0 } {
+                    let go = V(b.go[0] * 0.6 + (n() - 0.5) * 12.0, 1.0 + n() * 5.0, b.go[1] * 0.6 + (n() - 0.5) * 12.0);
+                    self.bits.push(Bit { at, go, turn: n() * 6.0, tip: 0.0, age: n() * 0.25, size: [0.14 + n() * 0.14; 3], own: [1.5, 0.95 + n() * 0.4, 0.35], spark: true });
+                }
+                for k in 0..if b.wreck { 7 } else { (b.power > 9.0) as usize } {
+                    let go = V(b.go[0] * (0.5 + n() * 0.5) + (n() - 0.5) * 9.0, 3.0 + n() * 6.0, b.go[1] * (0.5 + n() * 0.5) + (n() - 0.5) * 9.0);
+                    let own = if k % 3 == 2 { [0.08; 3] } else { paint_of(r, b.car) };
+                    self.bits.push(Bit { at, go, turn: n() * 6.0, tip: n() * 6.0, age: n(), size: [0.1 + n() * 0.28, 0.03 + n() * 0.05, 0.08 + n() * 0.2], own, spark: false });
+                }
+            }
+            for w in r.cars.iter().filter(|w| (w.wreck > 0.0 || w.dents.iter().sum::<f32>() > 1.7) && (w.at[0] - c.at[0]).hypot(w.at[1] - c.at[1]) < 70.0) {
+                if cx.moving && self.puffs.len() < 90 && cx.rng.below(if w.wreck > 0.0 { 5 } else { 14 }) == 0 {
+                    let f = w.front();
+                    let mut n = || cx.rng.below(1000) as f32 / 1000.0;
+                    let at = [w.at[0] + f[0] * 1.5, w.at[1] + f[1] * 1.5];
+                    self.puffs.push(Puff { at: V(at[0], height(l, at[0], at[1]) + w.up + 0.8, at[1]), age: n() * 0.2, big: 1.1 + n(), own: [0.16; 3] });
+                }
+            }
             self.screech -= STEP;
             if slides && road && self.screech <= 0.0 {
                 self.screech = 0.24;
@@ -291,7 +328,12 @@ impl RaceGame {
                 }
             }
             // The eye looks between where the car points and where it goes.
-            let want = c.yaw - c.slip() * 0.55;
+            let want = if c.wreck > 0.0 || c.spin.abs() > 1.2 {
+                // While the car turns over and around, the eye keeps to where it flies.
+                if c.go[0].hypot(c.go[1]) > 4.0 { c.go[0].atan2(c.go[1]) } else { self.yaw }
+            } else {
+                c.yaw - c.slip() * 0.55
+            };
             let off = (want - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
             self.yaw += off * (1.0 - (-6.5 * STEP).exp());
             for e in events {
@@ -303,6 +345,10 @@ impl RaceGame {
             p.at.1 += dt * 0.9;
         }
         self.puffs.retain(|p| p.age < 0.9);
+        if let Some(r) = &self.race {
+            self.bits.iter_mut().for_each(|b| b.step(&r.map, dt));
+        }
+        self.bits.retain(|b| b.age < b.lasts());
         if let Some(w) = &mut self.word {
             w.1 += dt;
         }
@@ -444,6 +490,7 @@ pub fn setup(cx: &Cx) -> Setup {
         drift: get("race-drifting", 1) == 1,
         things: get("race-things", 0) == 1,
         pads: get("race-pads", 1) == 1,
+        crash: get("race-crash", 1) == 1,
         rain: get("race-rain", 0) == 1,
         back: get("race-back", 0) == 1,
         car: (get("race-car", 0) as usize).min(MAKES.len() - 1),
@@ -477,7 +524,7 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
         let first = |ui: &mut Ui, s: &mut Setup| {
             ui.checkbox(&mut s.drift, "Drift").on_hover_text("Slide through curves for a boost");
             ui.checkbox(&mut s.things, "Obstacles").on_hover_text("Cones, barrels, crates, tyres and boulders on the road");
-            ui.checkbox(&mut s.pads, "Boosts").on_hover_text("Blue strips on the road that give a boost");
+            ui.checkbox(&mut s.pads, "Boosts").on_hover_text("Nitro, and blue strips on the road that give a boost");
         };
         let mut ghosts = cx.stats.get("race-noghost") == 0;
         let second = |ui: &mut Ui, s: &mut Setup, ghosts: &mut bool| {
@@ -485,12 +532,15 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
             ui.checkbox(&mut s.back, "Backwards").on_hover_text("Drive the tracks the other way round");
             ui.checkbox(ghosts, "Ghost").on_hover_text("Your best run on this track drives along");
         };
+        let third = |ui: &mut Ui, s: &mut Setup| ui.checkbox(&mut s.crash, "Crashes").on_hover_text("Hard hits throw cars over, and leave dents");
         if small {
             ui.horizontal(|ui| first(ui, &mut s));
             ui.horizontal(|ui| second(ui, &mut s, &mut ghosts));
+            third(ui, &mut s);
         } else {
             ui.horizontal(|ui| {
                 first(ui, &mut s);
+                third(ui, &mut s);
                 second(ui, &mut s, &mut ghosts);
             });
         }
@@ -528,7 +578,7 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
         }
     });
     if s != old {
-        for (k, v) in [("race-hard", s.hard as u32), ("race-laps", s.laps), ("race-bots", s.bots as u32), ("race-drifting", s.drift as u32), ("race-things", s.things as u32), ("race-pads", s.pads as u32), ("race-rain", s.rain as u32), ("race-back", s.back as u32), ("race-car", s.car as u32), ("race-paint", s.paint as u32)] {
+        for (k, v) in [("race-hard", s.hard as u32), ("race-laps", s.laps), ("race-bots", s.bots as u32), ("race-drifting", s.drift as u32), ("race-things", s.things as u32), ("race-pads", s.pads as u32), ("race-crash", s.crash as u32), ("race-rain", s.rain as u32), ("race-back", s.back as u32), ("race-car", s.car as u32), ("race-paint", s.paint as u32)] {
             cx.stats.set(k, v + 1);
         }
     }
@@ -560,15 +610,15 @@ fn weather(paint: &Painter, r: Rect, snow: bool, time: f32, speed: f32) {
     }
 }
 
-/// The buttons on the screen: left, right, drift and brake.
-struct Pads([(Pos2, f32); 4]);
+/// The buttons on the screen: left, right, drift, brake and nitro.
+struct Pads([(Pos2, f32); 5]);
 impl Pads {
     fn new(r: Rect) -> Pads {
         let b = (r.width() * 0.095).clamp(30.0, 48.0);
         let y = r.bottom() - b * 1.45;
-        Pads([(pos2(r.left() + b * 1.3, y), b), (pos2(r.left() + b * 3.6, y), b), (pos2(r.right() - b * 1.5, y), b * 1.2), (pos2(r.right() - b * 1.4, y - b * 2.5), b * 0.85)])
+        Pads([(pos2(r.left() + b * 1.3, y), b), (pos2(r.left() + b * 3.6, y), b), (pos2(r.right() - b * 1.5, y), b * 1.2), (pos2(r.right() - b * 1.4, y - b * 2.5), b * 0.85), (pos2(r.right() - b * 3.6, y - b * 1.5), b * 0.95)])
     }
-    fn held(&self, fingers: &BTreeMap<u64, Pos2>) -> [bool; 4] {
+    fn held(&self, fingers: &BTreeMap<u64, Pos2>) -> [bool; 5] {
         // A finger beside a button counts too, as far as there is room.
         std::array::from_fn(|i| fingers.values().any(|f| (*f - self.0[i].0).length() < self.0[i].1 * 1.2))
     }
@@ -691,7 +741,7 @@ impl Play for RaceGame {
                 let k = |a: Key, b: Key| i.key_down(a) || i.key_down(b);
                 let steer = (k(Key::ArrowRight, Key::D) || held[1]) as i32 - (k(Key::ArrowLeft, Key::A) || held[0]) as i32;
                 let brake = k(Key::ArrowDown, Key::S) || held[3];
-                Drive { gas: (self.touch || k(Key::ArrowUp, Key::W)) && !brake, brake, steer: steer as f32, drift: set.drift && (i.key_down(Key::Space) || held[2]) }
+                Drive { gas: (self.touch || k(Key::ArrowUp, Key::W)) && !brake, brake, steer: steer as f32, drift: set.drift && (i.key_down(Key::Space) || held[2]), nitro: set.pads && (k(Key::N, Key::E) || i.modifiers.shift || held[4]) }
             });
             if ui.input(|i| i.key_down(Key::ArrowUp) || i.key_down(Key::W)) {
                 // Whoever takes the keys drives with them alone.
@@ -710,19 +760,23 @@ impl Play for RaceGame {
         let paint = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let run = cx.ghosts.get(&key(level, &set, "time")).filter(|_| cx.stats.get("race-noghost") == 0 && !over);
         let ghost = run.and_then(|g| ghost(g, race.time));
-        view.show(&paint, r, &eye, race, ghost.as_ref(), &self.skids, &self.puffs);
+        view.show(&paint, r, &eye, race, ghost.as_ref(), &self.skids, &self.puffs, &self.bits);
         if set.rain {
             weather(&paint, r, race.map.biome == 3, if cx.moving { race.time + COUNT + 1.0 } else { 1.0 }, race.cars[0].speed());
         }
         self.signs(&paint, r, race, cx);
         if !race.over() && (self.touch || r.width() < 520.0) {
-            for (i, (at, b)) in pads.0.iter().enumerate().filter(|(i, _)| *i != 2 || set.drift) {
+            for (i, (at, b)) in pads.0.iter().enumerate().filter(|(i, _)| match i {
+                2 => set.drift,
+                4 => set.pads,
+                _ => true,
+            }) {
                 paint.circle(*at, *b, if held[i] { cx.p.accent.gamma_multiply(0.55) } else { Color32::from_black_alpha(90) }, Stroke::new(1.5, Color32::from_white_alpha(120)));
                 if i < 2 {
                     let s = if i == 0 { -1.0 } else { 1.0 } * b * 0.4;
                     paint.add(Shape::convex_polygon(vec![*at + vec2(s, 0.0), *at + vec2(-s * 0.7, -b * 0.42), *at + vec2(-s * 0.7, b * 0.42)], Color32::WHITE, Stroke::NONE));
                 } else {
-                    text(&paint, *at, ["Drift", "Brake"][i - 2], bold(b * 0.42), 1.0);
+                    text(&paint, *at, ["Drift", "Brake", "Nitro"][i - 2], bold(b * 0.42), 1.0);
                 }
             }
         }
@@ -734,6 +788,7 @@ impl RaceGame {
     fn signs(&self, paint: &Painter, r: Rect, race: &Race, cx: &Cx) {
         let c = &race.cars[0];
         let small = r.width() < 520.0;
+        let touchy = self.touch || small;
         let left = |y: f32, t: &str, size: f32| {
             let at = pos2(r.left() + 14.0, r.top() + y);
             paint.text(at + vec2(1.0, 1.5), Align2::LEFT_CENTER, t, bold(size), Color32::from_black_alpha(180));
@@ -744,6 +799,16 @@ impl RaceGame {
         left(71.0, &clock((c.end.unwrap_or(race.time).max(0.0) * 100.0) as u32), 16.0);
         if race.points >= 1.0 {
             left(92.0, &format!("Drift {:.0}", race.points), 16.0);
+        }
+
+        if race.setup.pads && race.place.is_none() {
+            // The tank.
+            let bar = Rect::from_min_size(pos2(r.left() + 14.0, r.top() + 106.0), vec2(if small { 92.0 } else { 130.0 }, 9.0));
+            paint.rect_filled(bar.expand(1.5), 5.0, Color32::from_black_alpha(140));
+            paint.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * c.nitro, bar.height())), 4.0, theme::RACE_SMALL);
+            if c.nitro > 0.0 && !touchy {
+                left(127.0, "Shift: nitro", 12.0);
+            }
         }
 
         // The map, with a dot for each car.

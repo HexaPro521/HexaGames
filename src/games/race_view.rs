@@ -52,6 +52,54 @@ pub struct Skid {
     pub to: [f32; 2],
 }
 
+/// A piece that came off in a crash, or a spark.
+pub struct Bit {
+    pub at: V,
+    pub go: V,
+    pub turn: f32,
+    pub tip: f32,
+    pub age: f32,
+    pub size: [f32; 3],
+    pub own: Rgb,
+    pub spark: bool,
+}
+impl Bit {
+    /// So many seconds it can be seen.
+    pub fn lasts(&self) -> f32 {
+        if self.spark { 0.55 } else { 7.0 }
+    }
+    /// Falls, bounces and comes to rest.
+    pub fn step(&mut self, l: &Level, dt: f32) {
+        self.age += dt;
+        self.go.1 -= if self.spark { 9.0 } else { 16.0 } * dt;
+        self.at = self.at + self.go * dt;
+        let low = height(l, self.at.0, self.at.2) + 0.04;
+        if self.at.1 < low {
+            self.at.1 = low;
+            let slow = if self.go.1 < -2.0 { 0.7 } else { 1.0 - 5.0 * dt.min(0.1) };
+            self.go = V(self.go.0 * slow, if self.go.1 < -2.0 { -self.go.1 * 0.4 } else { 0.0 }, self.go.2 * slow);
+        }
+        let v = self.go.dot(self.go).sqrt();
+        self.turn += v * 0.5 * dt;
+        self.tip = if v < 0.5 { 0.0 } else { self.tip + v * 0.8 * dt };
+    }
+}
+/// Where a corner of the body is once the car has dents before, behind, left and right.
+fn dented(p: V, d: &[f32; 4]) -> V {
+    if d.iter().all(|d| *d < 0.02) {
+        return p;
+    }
+    // Shared corners get the same number, so that no gaps open.
+    let h = |k: i32| hash((p.0 * 50.0).round() as i32 * 31 + (p.1 * 50.0).round() as i32, (p.2 * 50.0).round() as i32, k as u32);
+    let mut q = p;
+    let (front, rear) = (((p.2 - 0.7) / 1.5).clamp(0.0, 1.0) * d[0], ((-0.9 - p.2) / 1.2).clamp(0.0, 1.0) * d[1]);
+    q.2 += rear * (0.15 + h(1) * 0.45) - front * (0.2 + h(2) * 0.6);
+    q.1 += (front + rear) * (h(3) - 0.35) * 0.3;
+    let wide = (p.0.abs() / 0.95).clamp(0.0, 1.0);
+    q.0 -= p.0.signum() * wide * if p.0 < 0.0 { d[2] } else { d[3] } * h(4) * 0.4;
+    q
+}
+
 struct Prop {
     kind: u8,
     at: [f32; 2],
@@ -174,6 +222,10 @@ impl Shell {
             let m = (s.at[1] - s.at[0]).cross(s.at[3] - s.at[0]).unit();
             all.push((s.at, [m; 4], if i < 6 { Part::Body } else { Part::Dark }));
         }
+        // Below, which one sees when it has turned over.
+        for i in 0..n - 1 {
+            all.push(([at[i][8], at[i][0], at[i + 1][0], at[i + 1][8]], [V(0.0, -1.0, 0.0); 4], Part::Dark));
+        }
         Shell(all)
     }
 }
@@ -265,6 +317,7 @@ enum Item<'a> {
     Car(usize),
     /// The best run so far.
     Ghost(&'a Car),
+    Bit(&'a Bit),
     Puff(&'a Puff),
     Gate,
     Ramp(&'a Ramp, usize),
@@ -414,7 +467,7 @@ impl View {
         Eye::to(at, to, (r.width() * 1.3).min(r.height() * 0.98) * wide, r.center() - vec2(0.0, r.height() * 0.04) + shake)
     }
 
-    pub fn show(&mut self, paint: &Painter, r: Rect, eye: &Eye, race: &Race, ghost: Option<&Car>, skids: &[Skid], puffs: &[Puff]) {
+    pub fn show(&mut self, paint: &Painter, r: Rect, eye: &Eye, race: &Race, ghost: Option<&Car>, skids: &[Skid], puffs: &[Puff], bits: &[Bit]) {
         let l = &race.map;
         let t = &race.track;
         if self.scene.is_none() {
@@ -611,6 +664,7 @@ impl View {
             }
         }
         items.extend(puffs.iter().map(|p| (strips.deep(p.at) - 0.4, Item::Puff(p))).filter(|p| p.0 > NEAR));
+        items.extend(bits.iter().map(|b| (strips.deep(b.at) - 0.6, Item::Bit(b))).filter(|b| b.0 > NEAR && b.0 < 90.0));
         let gate = strips.deep(V(p[0], 0.0, p[1]));
         if gate > NEAR {
             items.push((gate, Item::Gate));
@@ -817,6 +871,20 @@ impl View {
                 let a = if i == 0 { a } else { a * ((far - 2.0) / 4.0).clamp(0.16, 1.0) };
                 self.car(draw, c, tint(paint_of(race, i), shade), l, a);
             }
+            Item::Bit(b) => {
+                let fade = (4.0 * (1.0 - b.age / b.lasts())).clamp(0.0, 1.0);
+                if b.spark {
+                    draw.sprite(b.at, b.size[0], b.size[0], art::PUFF, b.turn, color(b.own, fade));
+                    return;
+                }
+                let [x, y, z] = b.size;
+                let (s, k) = b.tip.sin_cos();
+                let base = Turn::yaw(b.turn);
+                let turn = Turn([base.0[0], base.0[1] * k + base.0[2] * s, base.0[2] * k - base.0[1] * s]);
+                let mut q = vec![];
+                block(&mut q, V(-x, -y, -z), V(x, y, z), art::WHITE, 0.01, tint(b.own, shade));
+                draw.built(&q, b.at, turn, false, a * fade);
+            }
             Item::Ghost(c) => self.car(draw, c, [0.25, 0.8, 1.15], l, a * 0.6),
             Item::Ramp(ramp, k) => {
                 let (u, w) = (k as f32 / 3.0, (k + 1) as f32 / 3.0);
@@ -877,9 +945,20 @@ impl View {
         let f = c.front();
         // On a ramp and in the air the nose goes up, then down.
         let nose = (c.climbs() / c.speed().abs().max(12.0)).clamp(-0.35, 0.35);
-        let up = (normal(l, c.at[0], c.at[1]) - V(f[0], 0.0, f[1]) * nose).unit();
-        let side = up.cross(V(f[0], 0.0, f[1])).unit();
-        let front = side.cross(up).unit();
+        let mut up = (normal(l, c.at[0], c.at[1]) - V(f[0], 0.0, f[1]) * if c.wreck > 0.0 { 0.0 } else { nose }).unit();
+        let mut side = up.cross(V(f[0], 0.0, f[1])).unit();
+        let mut front = side.cross(up).unit();
+        let mut foot = foot;
+        if c.tumble != 0.0 {
+            // Turned over, it stands on its side, its nose or its roof, so its wheels are higher.
+            let (s, k) = c.tumble.sin_cos();
+            foot.1 += s.abs() * if c.over { 2.1 } else { 0.95 } + (-k).max(0.0) * 1.35;
+            if c.over {
+                (front, up) = (front * k - up * s, up * k + front * s);
+            } else {
+                (side, up) = (side * k - up * s, up * k + side * s);
+            }
+        }
         let flat = Turn([side, up, front]);
         // The body leans out of the curve.
         let lean = (c.steer * (c.speed() / 40.0).clamp(0.0, 1.0) * 0.055 + c.slip() * 0.05).clamp(-0.1, 0.1);
@@ -935,7 +1014,7 @@ impl View {
             .0
             .iter()
             .filter_map(|(q, n, part)| {
-                let at = q.map(|p| foot2 + body.of(p));
+                let at = q.map(|p| foot2 + body.of(dented(p, &c.dents)));
                 let m = body.of((n[0] + n[1] + n[2] + n[3]).unit());
                 let mid = (at[0] + at[1] + at[2] + at[3]) * 0.25;
                 // Lights and the wing belong before what they are fixed to.
@@ -1008,7 +1087,7 @@ mod tests {
                 let t = Instant::now();
                 let mut out = ctx.run_ui(RawInput::default(), |_| {
                     let paint = Painter::new(ctx.clone(), LayerId::background(), area);
-                    view.show(&paint, area, &eye, &race, None, &[], &[]);
+                    view.show(&paint, area, &eye, &race, None, &[], &[], &[]);
                 });
                 if i > 0 {
                     (spent, n) = (spent + t.elapsed().as_secs_f64(), n + 1);

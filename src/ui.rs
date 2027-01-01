@@ -29,7 +29,7 @@ pub enum Game {
 }
 pub const ALL: [(Game, &str, &str); 16] = [
     (Game::Hill, "Rolling rock", "Knock things down on the way"),
-    (Game::Race, "Drift race", "Drift, jump, win cups, make maps"),
+    (Game::Race, "Drift race", "Drift, crash, jump, make maps"),
     (Game::Chess, "Chess", "Against the computer or a friend"),
     (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),

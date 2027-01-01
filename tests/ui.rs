@@ -758,7 +758,7 @@ fn a_race_with_drifts() {
         }
         // Before a ramp, on it, in the air, and through what lies on the road.
         for (k, level, from) in [(0, 0, -16.0), (1, 2, 6.0), (2, 7, 22.0), (3, 13, 8.5)] {
-            let set = Setup { things: true, ..Setup::default() };
+            let set = Setup { things: true, crash: false, ..Setup::default() };
             begin(&mut h, level, set);
             let mut r = Race::new(level, LEVELS[level].clone(), set);
             let s = r.ramps[0].s;
@@ -1034,5 +1034,81 @@ fn race_strips_and_rain() {
         h.state_mut().race.race = Some(r);
         h.run_steps(8);
         shot(&mut h, &format!("strip-{k}"));
+    }
+}
+
+#[test]
+fn race_crashes() {
+    use hexagames::games::{rules_race::{Race, Setup}, rules_tracks::LEVELS};
+    for (size, name) in [((960.0, 760.0), "crash"), ((390.0, 844.0), "crash-phone")] {
+        let (mut h, _) = start_with(None, size);
+        h.state_mut().open(Game::Race);
+        h.run_steps(3);
+        shot(&mut h, &format!("{name}-settings"));
+        // Crashes of many bots, seen from behind: just before them, and some moments of them.
+        for (k, level, bots, aim) in [(0, 0, 40, 0.15), (1, 7, 60, 0.45), (2, 3, 30, 0.9)] {
+            let set = Setup { bots, hard: 2, ..Setup::default() };
+            h.state_mut().race.start(level, LEVELS[level].clone(), set);
+            let mut r = Race::new(level, LEVELS[level].clone(), set);
+            let near = |r: &Race| {
+                let c = &r.cars[0];
+                let f = c.front();
+                r.bumps.iter().any(|b| {
+                    let d = [b.at[0] - c.at[0], b.at[1] - c.at[1]];
+                    let on = d[0] * f[0] + d[1] * f[1];
+                    b.wreck && b.car != 0 && (4.0..26.0).contains(&on) && (d[0] * f[1] - d[1] * f[0]).abs() < on * 0.4
+                })
+            };
+            let mut old = r.clone();
+            while r.time < 90.0 && !(near(&r) && r.cars[0].wreck == 0.0 && r.time > 5.0) {
+                old = r.clone();
+                let d = r.robot(0);
+                r.step(&d);
+            }
+            assert!(r.time < 90.0, "{k}");
+            h.state_mut().race.race = Some(old);
+            h.key_down(Key::ArrowUp);
+            h.run_steps((aim * 60.0) as usize + 1);
+            h.key_up(Key::ArrowUp);
+            shot(&mut h, &format!("{name}-{k}"));
+        }
+        // The own car against the rail, with nitro in the tank.
+        h.state_mut().race.start(0, LEVELS[0].clone(), Setup { bots: 3, ..Setup::default() });
+        let mut r = Race::new(0, LEVELS[0].clone(), Setup { bots: 3, ..Setup::default() });
+        while r.time < 7.0 {
+            let d = r.robot(0);
+            r.step(&d);
+        }
+        r.cars[0].nitro = 0.7;
+        h.state_mut().race.race = Some(r);
+        h.key_down(Key::ArrowUp);
+        h.key_down(Key::N);
+        h.run_steps(20);
+        h.key_up(Key::N);
+        let c = h.state().race.race.clone().unwrap().cars[0].clone();
+        assert!(c.nitro < 0.65 && c.boost > 0.0, "{c:?}");
+        shot(&mut h, &format!("{name}-nitro"));
+        let mut r = h.state().race.race.clone().unwrap();
+        let road = r.track.dir[(r.cars[0].done / r.track.gap) as usize];
+        r.cars[0].yaw = road[0].atan2(road[1]) + 1.3;
+        let f = r.cars[0].front();
+        r.cars[0].go = [f[0] * 40.0, f[1] * 40.0];
+        r.cars[0].boost = 0.0;
+        h.state_mut().race.race = Some(r);
+        let mut n = 0;
+        while h.state().race.race.as_ref().unwrap().cars[0].wreck == 0.0 && n < 90 {
+            h.step();
+            n += 1;
+        }
+        assert!(n < 90);
+        for k in 0..3 {
+            h.run_steps(20);
+            shot(&mut h, &format!("{name}-own-{k}"));
+        }
+        h.run_steps(150);
+        h.key_up(Key::ArrowUp);
+        let c = h.state().race.race.clone().unwrap().cars[0].clone();
+        assert!(c.wreck == 0.0 && c.tumble == 0.0 && c.dents.iter().any(|d| *d > 0.1), "{c:?}");
+        shot(&mut h, &format!("{name}-dents"));
     }
 }
