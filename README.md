@@ -15,7 +15,7 @@ Fifteen games in one app, for Windows and the browser. No ads, no account, nothi
 | Sliding tiles | Click a tile in line with the hole, use the arrow keys or swipe. Three sizes |
 | Lamps | A click switches a lamp and its neighbours. Switch all off. Three sizes, with hints |
 | 2048 | Arrow keys, WASD or swiping |
-| Rolling rock | Roll down the hill and knock down trees, stones, fences and more. Each gives energy, which always runs out. The rock grows and breaks bigger things; go around or jump over what has a red sign. Hold the arrow keys or A and D to steer, Space jumps, P pauses. On a phone: hold a finger where the rock should go, flick up to jump |
+| Rolling rock | In 3D: roll over the hills, faster down and slower up, and knock down trees, stones, fences and more. Each gives energy, which always runs out. The rock grows and breaks bigger things; go around or jump over what has a red sign. Hold the arrow keys or A and D to steer, Space jumps, P pauses. On a phone: hold a finger where the rock should go, flick up to jump |
 | Snake | Arrow keys, WASD or swiping. Space pauses |
 | Blocks | Arrow keys move and turn, Space drops, P pauses. On a phone: wipe to move, tap to turn, flick down to drop |
 | Four in a row | Click a column, or use the arrow keys. Against the computer on three levels, or for two players |

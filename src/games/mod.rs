@@ -5,6 +5,8 @@ pub mod cards;
 pub mod chess;
 pub mod four;
 pub mod hill;
+pub mod hill_art;
+pub mod hill_view;
 pub mod mahjong;
 pub mod mines;
 pub mod picture;

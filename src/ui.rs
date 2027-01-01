@@ -27,6 +27,7 @@ pub enum Game {
     Lamps,
 }
 pub const ALL: [(Game, &str, &str); 15] = [
+    (Game::Hill, "Rolling rock", "Knock things down on the way"),
     (Game::Chess, "Chess", "Against the computer or a friend"),
     (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),
@@ -40,7 +41,6 @@ pub const ALL: [(Game, &str, &str); 15] = [
     (Game::Lamps, "Lamps", "Switch them all off"),
     (Game::Tiles, "2048", "Join equal tiles"),
     (Game::Blocks, "Blocks", "Fill whole rows before they pile up"),
-    (Game::Hill, "Rolling rock", "Knock things down on the way"),
     (Game::Snake, "Snake", "Eat, grow, do not bite yourself"),
 ];
 

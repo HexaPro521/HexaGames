@@ -63,6 +63,8 @@ fn what_there_is_to_hear() {
     assert_eq!(h.state().said, Some("win"));
     // Points sound different, and nothing is heard when it is off.
     key(&mut h, Key::Escape);
+    h.get_by_label("2048").scroll_to_me();
+    h.run_steps(20);
     click(&mut h, "2048");
     let t = h.state_mut().save.tiles.as_mut().unwrap();
     (t.tiles.cells, t.tiles.score) = ([0; 16], 0);
@@ -251,6 +253,8 @@ fn mines_with_flags() {
 #[test]
 fn tiles_and_snake() {
     let mut h = start();
+    h.get_by_label("2048").scroll_to_me();
+    h.run_steps(20);
     click(&mut h, "2048");
     for i in 0..60 {
         key(&mut h, [Key::ArrowLeft, Key::ArrowDown, Key::ArrowRight, Key::S][i % 4]);
@@ -331,6 +335,17 @@ fn a_rock_rolls_down() {
         }
         h.step();
         shot(&mut h, &format!("{name}-things"));
+        for (i, kind) in [6, 3, 2, 5].into_iter().enumerate() {
+            let g = h.state_mut().hill.hill.as_mut().unwrap();
+            g.energy = 100.0;
+            (g.x, g.broken) = (0.0, 50);
+            let at = g.dist + 7.0;
+            g.things.retain(|t| (t.at - at).abs() > 4.0);
+            g.things.insert(0, hexagames::games::rules_hill::Thing { kind, x: -1.8, at, done: false, gone: false });
+            h.run_steps(1);
+            shot(&mut h, &format!("{name}-{i}"));
+            h.run_steps(25);
+        }
         h.key_up(Key::ArrowLeft);
         h.key_up(Key::ArrowRight);
         h.state_mut().hill.hill.as_mut().unwrap().energy = 0.5;

@@ -41,23 +41,9 @@ pub fn tile(v: u32) -> (Color32, Color32) {
 /// Letters at the right place, and letters that belong elsewhere.
 pub const WORD_RIGHT: Color32 = hex(0x2E8B57);
 pub const WORD_ELSEWHERE: Color32 = hex(0xB07A12);
-/// The hill of the rolling rock, which has the same daylight in both themes.
-pub const HILL_SKY: Color32 = hex(0x9CCBE8);
-pub const HILL_SUN: Color32 = hex(0xFFE9A8);
-pub const HILL_FAR: Color32 = hex(0x7FA3BE);
-pub const HILL_SIDE: Color32 = hex(0x3F7A3E);
-pub const HILL_GRASS: Color32 = hex(0x6DB456);
-pub const HILL_GRASS_2: Color32 = hex(0x62A84D);
-pub const HILL_ROCK: Color32 = hex(0x8A8790);
-pub const HILL_ROCK_LIGHT: Color32 = hex(0xD5D2DA);
-pub const HILL_ROCK_DARK: Color32 = hex(0x5D5A64);
+/// Signs and the energy over the picture of the rolling rock.
 pub const HILL_WARN: Color32 = hex(0xD93636);
 pub const HILL_ENERGY: Color32 = hex(0x2FB6CC);
-/// The two colours of each thing on it, also those of its pieces.
-pub fn hill_bits(kind: usize) -> [Color32; 2] {
-    const ALL: [[u32; 2]; 8] = [[0x4E9A3B, 0x3B7D2D], [0xB3AFB8, 0x85818C], [0xC99A63, 0xA87845], [0xE8C55A, 0xC79F35], [0x2F7A45, 0x7A5230], [0xA59C93, 0x736B64], [0xD9B48A, 0x9C4A3A], [0xC4BEC9, 0x8F8896]];
-    ALL[kind.min(7)].map(hex)
-}
 pub const SNAKE_HEAD: Color32 = hex(0x67E8F9);
 pub const SNAKE_BODY: Color32 = hex(0x3BA9BD);
 pub const SNAKE_FOOD: Color32 = hex(0xE05BEF);

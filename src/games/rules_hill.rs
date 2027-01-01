@@ -34,6 +34,21 @@ pub const KINDS: [Kind; 8] = [
 /// So many things have to be knocked down for each size.
 pub const GROW: [u32; 3] = [15, 45, 90];
 
+/// The waves of the hill: how high, and how long.
+const WAVES: [(f32, f32, f32); 3] = [(4.4, 25.0, 0.0), (1.7, 11.3, 2.0), (3.0, 61.0, 4.0)];
+const FALL: f32 = 0.13;
+/// How high the ground is at a place on the way. It goes down in the end, but up in between.
+pub fn height(at: f32) -> f32 {
+    WAVES.iter().map(|(h, l, s)| h * (at / l + s).sin()).sum::<f32>() - at * FALL
+}
+pub fn slope(at: f32) -> f32 {
+    WAVES.iter().map(|(h, l, s)| h / l * (at / l + s).cos()).sum::<f32>() - FALL
+}
+/// Below zero on top of a hill, where a fast rock takes off.
+fn curve(at: f32) -> f32 {
+    WAVES.iter().map(|(h, l, s)| -h / l / l * (at / l + s).sin()).sum()
+}
+
 #[derive(Clone, Debug)]
 pub struct Thing {
     pub kind: usize,
@@ -51,6 +66,8 @@ pub enum Event {
     Bump { x: f32 },
     Grew(usize),
     Jump,
+    /// Back on the ground from high up.
+    Land,
 }
 
 #[derive(Clone, Debug)]
@@ -128,8 +145,11 @@ impl Hill {
         if self.over {
             return said;
         }
-        let want = 15.0 + (self.dist / 130.0).min(14.0);
-        self.speed += (want - self.speed).clamp(-8.0 * STEP, 8.0 * STEP);
+        // Faster downhill, slower uphill. In the air nothing changes.
+        if self.up < 0.05 {
+            let want = 14.0 + (self.dist / 130.0).min(13.0) - slope(self.dist) * 19.0;
+            self.speed += (want.max(7.0) - self.speed).clamp(-9.0 * STEP, 9.0 * STEP);
+        }
         self.dist += self.speed * STEP;
         let want = steer.clamp(-1.0, 1.0) * 9.5;
         self.side += (want - self.side).clamp(-60.0 * STEP, 60.0 * STEP);
@@ -142,9 +162,13 @@ impl Hill {
             self.rise = 7.5;
             said.push(Event::Jump);
         }
+        // The ground falls away behind a hilltop. Both are counted from the ground.
+        self.rise -= (19.0 + curve(self.dist) * self.speed * self.speed) * STEP;
         self.up += self.rise * STEP;
-        self.rise -= 19.0 * STEP;
         if self.up <= 0.0 {
+            if self.rise < -6.0 {
+                said.push(Event::Land);
+            }
             (self.up, self.rise) = (0.0, 0.0);
         }
         self.row_left -= STEP;
@@ -232,6 +256,28 @@ mod tests {
         println!("idle {idle:?} good {play:?}");
         assert!((12.0..40.0).contains(&idle.0) && idle.3 == 20, "{idle:?}");
         assert!(play.0 > idle.0 * 2.5 && play.2 >= 2.0 && play.3 == 20, "{play:?}");
+    }
+    #[test]
+    fn the_hill_goes_up_and_down() {
+        let all: Vec<f32> = (0..3000).map(|i| slope(i as f32)).collect();
+        let up = all.iter().filter(|s| **s > 0.02).count();
+        assert!((500..1500).contains(&up) && all.iter().all(|s| s.abs() < 0.6), "{up}");
+        assert!(height(3000.0) < height(0.0) - 300.0);
+        for d in [3.0, 40.0, 222.0] {
+            assert!(((height(d + 0.05) - height(d - 0.05)) / 0.1 - slope(d)).abs() < 0.01);
+            assert!(((slope(d + 0.05) - slope(d - 0.05)) / 0.1 - curve(d)).abs() < 0.01);
+        }
+        // A rock slows down on the way up.
+        let (mut r, mut h) = (Rng::new(3), Hill { next: 1e9, ..Hill::default() });
+        let (mut fast, mut slow) = (0f32, 99f32);
+        for _ in 0..1200 {
+            h.step(0.0, false, &mut r);
+            h.energy = FULL;
+            if h.dist > 60.0 {
+                (fast, slow) = (fast.max(h.speed), slow.min(h.speed));
+            }
+        }
+        assert!(fast > slow + 5.0, "{slow} to {fast}");
     }
     #[test]
     fn small_rocks_bounce_and_jumps_clear() {
