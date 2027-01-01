@@ -1,6 +1,6 @@
 # HexaGames
 
-Fifteen games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
+Sixteen games in one app, for Windows and the browser. No ads, no account, nothing is sent anywhere.
 
 | Game | How to play |
 |---|---|
@@ -16,6 +16,7 @@ Fifteen games in one app, for Windows and the browser. No ads, no account, nothi
 | Lamps | A click switches a lamp and its neighbours. Switch all off. Three sizes, with hints |
 | 2048 | Arrow keys, WASD or swiping |
 | Rolling rock | In 3D: roll over the hills, faster down and slower up, and knock down trees, stones, fences and more. Energy is the size of the rock: it has no limit, but always wears off. Large rocks break huts, towers, pyramids and castles; go around what has a red sign. Things break into pieces that stay and can be pushed. The way leads through six biomes: meadow, autumn forest, desert, snow, jungle and volcano. Hold the arrow keys or A and D to steer, Space jumps, P pauses. On a phone: hold a finger where the rock should go, flick up to jump |
+| Drift race | In 3D: three laps against five cars, easy, medium or hard. Ten tracks, all open from the start: meadow, autumn forest, desert, snow, palm coast, volcano and more. Hold the drift in a curve and let go for a boost; the longer the drift, the stronger it is. Arrow keys or WASD drive, Space drifts, P pauses. On a phone: buttons on the screen, several at once. Best times are kept |
 | Snake | Arrow keys, WASD or swiping. Space pauses |
 | Blocks | Arrow keys move and turn, Space drops, P pauses. On a phone: wipe to move, tap to turn, flick down to drop |
 | Four in a row | Click a column, or use the arrow keys. Against the computer on three levels, or for two players |
@@ -28,7 +29,7 @@ counts how many days in a row you solved.
 Sounds can be turned off in the menu.
 
 Games, scores and best times are kept by themselves: on Windows in `%APPDATA%\HexaGames\games.json`, on the website
-in the browser. Games of snake and the rolling rock are not kept after closing.
+in the browser. Games of snake, the rolling rock and the race are not kept after closing.
 
 ## Build and test
 

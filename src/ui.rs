@@ -1,7 +1,7 @@
 //! The window: the list of games, the bar above each of them, and what is saved.
 
 use crate::art::{self, Art};
-use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, hill::HillGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, quick::{LampGame, SlideGame, TubeGame}, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
+use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, hill::HillGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, quick::{LampGame, SlideGame, TubeGame}, race::RaceGame, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
 use crate::rng::Rng;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
 use hexa_ui::{GAMES, Palette};
@@ -17,6 +17,7 @@ pub enum Game {
     Tiles,
     Snake,
     Hill,
+    Race,
     Four,
     Blocks,
     Word,
@@ -26,8 +27,9 @@ pub enum Game {
     Sliding,
     Lamps,
 }
-pub const ALL: [(Game, &str, &str); 15] = [
+pub const ALL: [(Game, &str, &str); 16] = [
     (Game::Hill, "Rolling rock", "Knock things down on the way"),
+    (Game::Race, "Drift race", "Ten tracks, slide for a boost"),
     (Game::Chess, "Chess", "Against the computer or a friend"),
     (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),
@@ -264,6 +266,7 @@ pub struct Games {
     pub page: Option<Game>,
     pub snake: SnakeGame,
     pub hill: HillGame,
+    pub race: RaceGame,
     pub rng: Rng,
     art: Art,
     write: Option<Box<dyn Fn(&str)>>,
@@ -295,7 +298,7 @@ impl Games {
         save.tubes = save.tubes.filter(TubeGame::whole);
         save.sliding = save.sliding.filter(|s| s.tiles.whole());
         save.lamps = save.lamps.filter(|l| l.lamps.whole());
-        Games { save, page: None, snake: SnakeGame::default(), hill: HillGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, narrow: false, said: None }
+        Games { save, page: None, snake: SnakeGame::default(), hill: HillGame::default(), race: RaceGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, narrow: false, said: None }
     }
     pub fn open(&mut self, g: Game) {
         let (s, r) = (&mut self.save, &mut self.rng);
@@ -339,6 +342,7 @@ impl Games {
             }
             Game::Snake => self.snake.pause(),
             Game::Hill => self.hill.pause(),
+            Game::Race => self.race.pause(),
         }
         self.page = Some(g);
     }
@@ -408,6 +412,7 @@ impl Games {
                 Some(Game::Lamps) => lamps.as_mut().map(|g| g as _),
                 Some(Game::Snake) => Some(&mut self.snake as _),
                 Some(Game::Hill) => Some(&mut self.hill as _),
+                Some(Game::Race) => Some(&mut self.race as _),
             };
             let before = game.as_ref().map(|g| g.heard());
             Panel::top("top").frame(Frame::new().inner_margin(Margin::symmetric(16, 10)).fill(p.panel)).show(ui, |ui| {
@@ -480,6 +485,7 @@ impl Games {
             Game::Lamps => (s.lamps.as_ref().is_some_and(LampGame::going), wins("lamps-won")),
             Game::Snake => (false, best("snake")),
             Game::Hill => (self.hill.hill.as_ref().is_some_and(|h| h.dist > 0.0 && !h.over), best("hill")),
+            Game::Race => (self.race.going(), wins("race-won")),
         };
         if going { ("Continue".into(), true) } else { (t, false) }
     }
@@ -607,6 +613,18 @@ fn picture(paint: &egui::Painter, a: &Art, g: Game, r: Rect, p: &Palette) {
             paint.circle_filled(r.min + vec2(5.6, 4.9) * u, u * 2.7, c);
             for (x, y, d) in [(4.7, 4.2, 0.6), (6.6, 5.4, 0.75), (5.2, 6.3, 0.4)] {
                 paint.circle_filled(r.min + vec2(x, y) * u, u * d, p.panel.gamma_multiply(0.45));
+            }
+        }
+        Game::Race => {
+            // A car from the side, and its lines.
+            let at = |x: f32, y: f32| r.min + vec2(x, y) * u;
+            paint.add(egui::Shape::convex_polygon([(3.6, 5.2), (5.0, 3.0), (8.0, 3.0), (9.4, 5.2)].map(|(x, y)| at(x, y)).to_vec(), c.gamma_multiply(0.45), Stroke::NONE));
+            paint.rect_filled(Rect::from_min_max(at(2.2, 5.0), at(11.6, 7.6)), u * 0.8, c);
+            for x in [4.4, 9.4] {
+                paint.circle(at(x, 7.7), u * 1.25, p.text, Stroke::new(u * 0.45, p.panel));
+            }
+            for (x, y) in [(0.2, 5.2), (0.8, 6.4), (0.0, 7.6)] {
+                paint.line_segment([at(x, y), at(x + 1.3, y)], Stroke::new(u * 0.4, c.gamma_multiply(0.5)));
             }
         }
         Game::Snake => {

@@ -27,33 +27,33 @@ impl Mul<f32> for V {
     }
 }
 impl V {
-    fn dot(self, o: V) -> f32 {
+    pub fn dot(self, o: V) -> f32 {
         self.0 * o.0 + self.1 * o.1 + self.2 * o.2
     }
-    fn cross(self, o: V) -> V {
+    pub fn cross(self, o: V) -> V {
         V(self.1 * o.2 - self.2 * o.1, self.2 * o.0 - self.0 * o.2, self.0 * o.1 - self.1 * o.0)
     }
-    fn unit(self) -> V {
+    pub fn unit(self) -> V {
         self * (1.0 / self.dot(self).sqrt().max(1e-9))
     }
 }
 
 /// Towards the sun, which stands behind at the left.
-const SUN: V = V(-0.55, 0.63, -0.55);
-type Rgb = [f32; 3];
-fn light(n: V) -> Rgb {
+pub const SUN: V = V(-0.55, 0.63, -0.55);
+pub type Rgb = [f32; 3];
+pub fn light(n: V) -> Rgb {
     let (s, sky) = (n.dot(SUN).max(0.0), 0.62 + 0.38 * n.1);
     [0.30 * sky + 0.98 * s, 0.35 * sky + 0.90 * s, 0.44 * sky + 0.74 * s]
 }
-fn tint(a: Rgb, b: Rgb) -> Rgb {
+pub fn tint(a: Rgb, b: Rgb) -> Rgb {
     [a[0] * b[0], a[1] * b[1], a[2] * b[2]]
 }
-fn color(c: Rgb, a: f32) -> Color32 {
+pub fn color(c: Rgb, a: f32) -> Color32 {
     let b = |v: f32| (v.clamp(0.0, 1.0) * a * 255.0 + 0.5) as u8;
     Color32::from_rgba_premultiplied(b(c[0]), b(c[1]), b(c[2]), (a * 255.0 + 0.5) as u8)
 }
 /// How much of the haze lies before something.
-fn haze(far: f32) -> f32 {
+pub fn haze(far: f32) -> f32 {
     1.0 - (-(far - 15.0).max(0.0) / 190.0).exp()
 }
 
@@ -71,19 +71,19 @@ fn ground(x: f32, at: f32) -> f32 {
     height(x, at) + bumps * (out / 7.0).min(1.0) * (4.0 + out * 0.16) + out * 0.05
 }
 /// What a biome looks like: its ground, what is worn into that, its grass, its dust, and the colour of its light.
-struct Looks {
-    base: [Place; 2],
+pub struct Looks {
+    pub base: [Place; 2],
     /// Two colours that take turns.
-    own: [Rgb; 2],
-    path: f32,
-    dirt: Rgb,
-    tufts: f32,
-    grass: Rgb,
-    dust: Rgb,
-    sky: Rgb,
+    pub own: [Rgb; 2],
+    pub path: f32,
+    pub dirt: Rgb,
+    pub tufts: f32,
+    pub grass: Rgb,
+    pub dust: Rgb,
+    pub sky: Rgb,
 }
 const GREEN: [Place; 2] = [art::GRASS, art::GRASS_FAR];
-const LOOKS: [Looks; 6] = [
+pub const LOOKS: [Looks; 6] = [
     Looks { base: GREEN, own: [[0.44, 0.52, 0.19], [0.70, 0.62, 0.29]], path: 1.0, dirt: [0.74, 0.6, 0.44], tufts: 1.0, grass: [0.77, 0.84, 0.51], dust: [0.8, 0.72, 0.6], sky: [1.0, 1.0, 1.0] },
     Looks { base: GREEN, own: [[0.66, 0.42, 0.16], [0.80, 0.60, 0.24]], path: 0.8, dirt: [0.62, 0.45, 0.32], tufts: 0.6, grass: [1.0, 0.76, 0.4], dust: [0.74, 0.6, 0.46], sky: [1.0, 0.92, 0.82] },
     Looks { base: art::SAND, own: [[0.93, 0.74, 0.48], [1.0, 0.84, 0.60]], path: 0.0, dirt: [0.0; 3], tufts: 0.06, grass: [1.0, 0.86, 0.5], dust: [0.94, 0.8, 0.58], sky: [1.0, 0.90, 0.74] },
@@ -91,7 +91,7 @@ const LOOKS: [Looks; 6] = [
     Looks { base: GREEN, own: [[0.24, 0.44, 0.13], [0.38, 0.54, 0.18]], path: 0.8, dirt: [0.56, 0.38, 0.25], tufts: 1.5, grass: [0.5, 0.82, 0.36], dust: [0.62, 0.5, 0.38], sky: [0.88, 1.0, 0.90] },
     Looks { base: art::ASH, own: [[1.0, 0.94, 0.9], [1.15, 1.08, 1.05]], path: 0.0, dirt: [0.0; 3], tufts: 0.0, grass: [0.0; 3], dust: [0.4, 0.36, 0.35], sky: [0.70, 0.46, 0.40] },
 ];
-fn between(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub fn between(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
 }
 fn mixed(at: f32, f: fn(&Looks) -> Rgb) -> Rgb {
@@ -109,11 +109,11 @@ fn place(x: f32, up: f32, at: f32) -> V {
 }
 
 pub struct Eye {
-    at: V,
+    pub at: V,
     right: V,
     up: V,
-    front: V,
-    zoom: f32,
+    pub front: V,
+    pub zoom: f32,
     mid: Pos2,
     /// How far it is behind the rock.
     back: f32,
@@ -143,11 +143,41 @@ impl Eye {
         }
         Eye { at, right, up: front.cross(right), front, zoom, mid: r.center() - vec2(0.0, r.height() * 0.02) + shake, back: far }
     }
-    fn far(&self, p: V) -> f32 {
+    /// From one place to another.
+    pub fn to(at: V, to: V, zoom: f32, mid: Pos2) -> Eye {
+        let front = (to - at).unit();
+        let right = V(front.2, 0.0, -front.0).unit();
+        Eye { at, right, up: front.cross(right), front, zoom, mid, back: 1.0 }
+    }
+    /// The sky behind everything. `turn`: how many pixels of its picture a radian takes.
+    pub fn sky(&self, paint: &Painter, r: Rect, picture: &TextureHandle, air: Rgb, turn: f32) {
+        // It turns with the eye.
+        let (yaw, tilt) = (self.front.0.atan2(self.front.2), self.front.1.asin());
+        let uv = |p: Pos2| {
+            let d = (p - self.mid) / self.zoom;
+            pos2(((d.x.atan() + yaw) * turn + art::SKY[0] as f32 / 2.0) / art::SKY[0] as f32, ((d.y.atan() - tilt) * turn + art::SKY_LINE).clamp(1.0, art::SKY[1] as f32 - 2.0) / art::SKY[1] as f32)
+        };
+        let mut sky = Mesh::with_texture(picture.id());
+        let (nx, ny) = (12, 10);
+        for j in 0..=ny {
+            for i in 0..=nx {
+                let pos = r.min + r.size() * vec2(i as f32 / nx as f32, j as f32 / ny as f32);
+                sky.vertices.push(Vertex { pos, uv: uv(pos), color: color(air, 1.0) });
+            }
+        }
+        for j in 0..ny {
+            for i in 0..nx {
+                let a = j * (nx + 1) + i;
+                sky.indices.extend([a, a + 1, a + nx + 2, a, a + nx + 2, a + nx + 1]);
+            }
+        }
+        paint.add(Shape::mesh(sky));
+    }
+    pub fn far(&self, p: V) -> f32 {
         (p - self.at).dot(self.front)
     }
     /// Where a point is on the screen, and the pixels for a metre there.
-    fn see(&self, p: V) -> Option<(Pos2, f32)> {
+    pub fn see(&self, p: V) -> Option<(Pos2, f32)> {
         let d = p - self.at;
         let z = d.dot(self.front);
         (z > 0.35).then(|| {
@@ -162,7 +192,7 @@ impl Eye {
 }
 
 /// One uneven ball: its corners, which way each looks, and its triangles.
-struct Ball {
+pub struct Ball {
     at: Vec<V>,
     out: Vec<V>,
     faces: Vec<[usize; 3]>,
@@ -172,7 +202,7 @@ fn bumpy(p: V, seed: u32) -> f32 {
     1.0 + (n(1.3, seed) - 0.5) * 0.62 + (n(3.1, seed + 2) - 0.5) * 0.24 + (n(7.0, seed + 4) - 0.5) * 0.09
 }
 impl Ball {
-    fn new(fine: u32, seed: u32) -> Ball {
+    pub fn new(fine: u32, seed: u32) -> Ball {
         let g = 1.618_034;
         let mut at: Vec<V> = [(-1.0, g, 0.0), (1.0, g, 0.0), (-1.0, -g, 0.0), (1.0, -g, 0.0), (0.0, -1.0, g), (0.0, 1.0, g), (0.0, -1.0, -g), (0.0, 1.0, -g), (g, 0.0, -1.0), (g, 0.0, 1.0), (-g, 0.0, -1.0), (-g, 0.0, 1.0)]
             .map(|(x, y, z)| V(x, y, z).unit())
@@ -209,30 +239,30 @@ impl Ball {
 
 /// Which way a thing is turned: where its three sides point.
 #[derive(Clone, Copy)]
-struct Turn([V; 3]);
+pub struct Turn(pub [V; 3]);
 impl Turn {
-    fn yaw(a: f32) -> Turn {
+    pub fn yaw(a: f32) -> Turn {
         let (s, c) = a.sin_cos();
         Turn([V(c, 0.0, -s), V(0.0, 1.0, 0.0), V(s, 0.0, c)])
     }
-    fn of(&self, p: V) -> V {
+    pub fn of(&self, p: V) -> V {
         self.0[0] * p.0 + self.0[1] * p.1 + self.0[2] * p.2
     }
 }
 
 /// A flat side of something built: its corners in a row, and its picture.
-struct Side {
-    at: [V; 4],
+pub struct Side {
+    pub at: [V; 4],
     look: Place,
     /// How often the picture is repeated, at most once in each direction.
     part: [f32; 2],
     own: Rgb,
 }
-fn side(at: [V; 4], look: Place, part: [f32; 2], own: Rgb) -> Side {
+pub fn side(at: [V; 4], look: Place, part: [f32; 2], own: Rgb) -> Side {
     Side { at, look, part, own }
 }
-const PLAIN: Rgb = [1.0; 3];
-fn block(out: &mut Vec<Side>, a: V, b: V, look: Place, scale: f32, own: Rgb) {
+pub const PLAIN: Rgb = [1.0; 3];
+pub fn block(out: &mut Vec<Side>, a: V, b: V, look: Place, scale: f32, own: Rgb) {
     let p = |x: bool, y: bool, z: bool| V(if x { b.0 } else { a.0 }, if y { b.1 } else { a.1 }, if z { b.2 } else { a.2 });
     // Long walls take the picture several times.
     let n = ((b.0 - a.0).max(b.2 - a.2) * scale).ceil().max(1.0);
@@ -290,22 +320,22 @@ enum Item<'a> {
     Rock,
 }
 
-struct Draw<'a> {
-    eye: &'a Eye,
-    mesh: Mesh,
-    dist: f32,
+pub struct Draw<'a> {
+    pub eye: &'a Eye,
+    pub mesh: Mesh,
+    pub dist: f32,
 }
-fn inside(p: Place, u: f32, v: f32) -> Pos2 {
+pub fn inside(p: Place, u: f32, v: f32) -> Pos2 {
     pos2((p[0] + p[2] * u) / art::SIZE[0] as f32, (p[1] + p[3] * v) / art::SIZE[1] as f32)
 }
 impl Draw<'_> {
-    fn quad(&mut self, at: [Pos2; 4], uv: [Pos2; 4], c: [Color32; 4]) {
+    pub fn quad(&mut self, at: [Pos2; 4], uv: [Pos2; 4], c: [Color32; 4]) {
         let n = self.mesh.vertices.len() as u32;
         self.mesh.vertices.extend((0..4).map(|i| Vertex { pos: at[i], uv: uv[i], color: c[i] }));
         self.mesh.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
     }
     /// A picture that always faces the eye. `lean` turns it around its foot.
-    fn sprite(&mut self, foot: V, wide: f32, high: f32, look: Place, lean: f32, c: Color32) {
+    pub fn sprite(&mut self, foot: V, wide: f32, high: f32, look: Place, lean: f32, c: Color32) {
         let Some((p, s)) = self.eye.see(foot) else { return };
         let (w, h) = (wide * s / 2.0, high * s);
         if h < 0.7 || p.x + w + h < self.mesh_left() || p.x - w - h > self.mesh_right() {
@@ -340,7 +370,7 @@ impl Draw<'_> {
         }
     }
     #[allow(clippy::too_many_arguments)]
-    fn ball(&mut self, b: &Ball, mid: V, size: V, turn: Turn, look: Place, own: Rgb, a: f32) {
+    pub fn ball(&mut self, b: &Ball, mid: V, size: V, turn: Turn, look: Place, own: Rgb, a: f32) {
         let eye = self.eye;
         let spots: Vec<_> = b.at.iter().map(|p| eye.see(mid + turn.of(V(p.0 * size.0, p.1 * size.1, p.2 * size.2))).map(|p| p.0)).collect();
         for f in &b.faces {
@@ -389,7 +419,7 @@ impl Draw<'_> {
         }
     }
     /// `stands`: it is darker at its foot.
-    fn built(&mut self, sides: &[Side], foot: V, turn: Turn, stands: bool, a: f32) {
+    pub fn built(&mut self, sides: &[Side], foot: V, turn: Turn, stands: bool, a: f32) {
         let mut all: Vec<_> = sides
             .iter()
             .filter_map(|s| {
@@ -414,6 +444,39 @@ impl Draw<'_> {
 /// Whether the corners of a triangle run the other way round.
 fn flipped(b: &Ball, f: &[usize; 3]) -> bool {
     (b.at[f[1]] - b.at[f[0]]).cross(b.at[f[2]] - b.at[f[0]]).dot(b.at[f[0]]) < 0.0
+}
+
+/// A plant that grows in a biome: its picture, how wide it is for its height, and that. `k` and `own` are its own numbers.
+pub fn wild(here: usize, k: f32, high: f32, own: f32) -> ([Place; 2], f32, f32) {
+    match here {
+        2 => (art::CACTUS, 0.667, high * 0.5),
+        3 => (art::SNOW_PINE, 0.5, high),
+        5 => (art::DEAD, 0.6, high * 0.8),
+        1 if k < 0.75 => (art::AUTUMN, 0.8, high * 0.9),
+        4 if k < 0.55 => (art::PALM, 0.625, high * 1.05),
+        4 if k < 0.85 => (art::LEAFY, 0.8, high),
+        _ if k < 0.42 => (art::PINE[0], 0.5, high),
+        _ if k < 0.74 => (art::PINE[1], 0.5, high),
+        _ if k < 0.88 => (art::LEAFY, 0.8, high * 0.85),
+        _ => (art::BUSH[(k > 0.94) as usize], 1.3, 1.0 + own),
+    }
+}
+/// The picture of a plant for so many pixels of height.
+pub fn sized(look: [Place; 2], high: f32) -> Place {
+    if high < look[0][3] * 0.36 { look[1] } else { look[0] }
+}
+/// Darker at the rim, as in a photo.
+pub fn rim(paint: &Painter, r: Rect) {
+    let mut rim = Mesh::default();
+    let (c, edge) = (Color32::TRANSPARENT, Color32::from_black_alpha(60));
+    for (a, b, c0, c1) in [(r.left_top(), r.right_top() + vec2(0.0, r.height() * 0.16), edge, c), (r.left_bottom() - vec2(0.0, r.height() * 0.2), r.right_bottom(), c, edge)] {
+        let n = rim.vertices.len() as u32;
+        for (x, y, c) in [(a.x, a.y, c0), (b.x, a.y, c0), (b.x, b.y, c1), (a.x, b.y, c1)] {
+            rim.colored_vertex(pos2(x, y), c);
+        }
+        rim.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
+    }
+    paint.add(Shape::mesh(rim));
 }
 
 pub struct View {
@@ -516,29 +579,9 @@ impl View {
     }
 
     pub fn show(&self, paint: &Painter, r: Rect, eye: &Eye, h: &Hill, bits: &[Bit], left: f32) {
-        // The sky turns with the eye.
-        let (yaw, tilt) = (eye.front.0.atan2(eye.front.2), eye.front.1.asin());
-        let uv = |p: Pos2| {
-            let d = (p - eye.mid) / eye.zoom;
-            pos2(((d.x.atan() + yaw) * art::SKY_TURN + art::SKY[0] as f32 / 2.0) / art::SKY[0] as f32, ((d.y.atan() - tilt) * art::SKY_TURN + art::SKY_LINE).clamp(1.0, art::SKY[1] as f32 - 2.0) / art::SKY[1] as f32)
-        };
         let air = mixed(h.dist, |l| l.sky);
         let fogs = tint(HAZE, air);
-        let mut sky = Mesh::with_texture(self.pictures[1].id());
-        let (nx, ny) = (12, 10);
-        for j in 0..=ny {
-            for i in 0..=nx {
-                let pos = r.min + r.size() * vec2(i as f32 / nx as f32, j as f32 / ny as f32);
-                sky.vertices.push(Vertex { pos, uv: uv(pos), color: color(air, 1.0) });
-            }
-        }
-        for j in 0..ny {
-            for i in 0..nx {
-                let a = j * (nx + 1) + i;
-                sky.indices.extend([a, a + 1, a + nx + 2, a, a + nx + 2, a + nx + 1]);
-            }
-        }
-        paint.add(Shape::mesh(sky));
+        eye.sky(paint, r, &self.pictures[1], air, art::SKY_TURN);
 
         // All that stands on the hill, the farthest first.
         let mut items: Vec<(f32, Item)> = vec![(h.dist - h.radius * 0.5, Item::Rock)];
@@ -661,17 +704,7 @@ impl View {
             }
         }
         paint.add(Shape::mesh(draw.mesh));
-        // Darker at the rim, as in a photo.
-        let mut rim = Mesh::default();
-        let (c, edge) = (Color32::TRANSPARENT, Color32::from_black_alpha(60));
-        for (a, b, c0, c1) in [(r.left_top(), r.right_top() + vec2(0.0, r.height() * 0.16), edge, c), (r.left_bottom() - vec2(0.0, r.height() * 0.2), r.right_bottom(), c, edge)] {
-            let n = rim.vertices.len() as u32;
-            for (x, y, c) in [(a.x, a.y, c0), (b.x, a.y, c0), (b.x, b.y, c1), (a.x, b.y, c1)] {
-                rim.colored_vertex(pos2(x, y), c);
-            }
-            rim.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
-        }
-        paint.add(Shape::mesh(rim));
+        rim(paint, r);
     }
 
     fn item(&self, draw: &mut Draw, item: Item, h: &Hill, left: f32) {
@@ -736,18 +769,7 @@ impl View {
                     let s = 0.6 + own * if stone > 0.1 { 2.2 } else { 0.4 };
                     return draw.ball(&self.small[(own * 99.0) as usize % 2], place(x, 0.25 * s, at), V(s, s * 0.75, s * 0.9), Turn::yaw(own * 9.0), art::STONE, c, a);
                 }
-                let (look, wide, high) = match here {
-                    2 => (art::CACTUS, 0.667, high * 0.5),
-                    3 => (art::SNOW_PINE, 0.5, high),
-                    5 => (art::DEAD, 0.6, high * 0.8),
-                    1 if k < 0.75 => (art::AUTUMN, 0.8, high * 0.9),
-                    4 if k < 0.55 => (art::PALM, 0.625, high * 1.05),
-                    4 if k < 0.85 => (art::LEAFY, 0.8, high),
-                    _ if k < 0.42 => (art::PINE[0], 0.5, high),
-                    _ if k < 0.74 => (art::PINE[1], 0.5, high),
-                    _ if k < 0.88 => (art::LEAFY, 0.8, high * 0.85),
-                    _ => (art::BUSH[(k > 0.94) as usize], 1.3, 1.0 + own),
-                };
+                let (look, wide, high) = wild(here, k, high, own);
                 if at - draw.dist < 70.0 {
                     draw.shadow(x, at, high * wide * 0.8, high * 0.8, 0.45 * a);
                 }
@@ -822,8 +844,7 @@ impl View {
     }
     /// The large picture, or the small one for far away.
     fn near(&self, draw: &Draw, look: [Place; 2], high: f32, at: f32) -> Place {
-        let s = draw.eye.zoom / (at - draw.eye.at.2).max(0.5) * high;
-        if s < look[0][3] * 0.36 { look[1] } else { look[0] }
+        sized(look, draw.eye.zoom / (at - draw.eye.at.2).max(0.5) * high)
     }
     fn plant(&self, draw: &mut Draw, kind: usize, x: f32, at: f32, a: f32) {
         let own = hash(at as i32, 2, 321);

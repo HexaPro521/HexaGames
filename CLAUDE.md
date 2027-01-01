@@ -1,6 +1,6 @@
 # HexaGames
 
-HexaGames is fifteen small games (chess, solitaire, sudoku, mines, rolling rock and others) for Windows, Android and the browser, written in Rust with egui/eframe.
+HexaGames is sixteen small games (chess, solitaire, sudoku, mines, rolling rock, a drift race and others) for Windows, Android and the browser, written in Rust with egui/eframe.
 It is one of the Hexa apps, which look and work alike. `README.md` says what it can do.
 
 ## Code
@@ -9,6 +9,7 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 - `sound.rs`: the sounds, computed from tones. `Play::heard` of a game tells what changed, and `ui.rs` makes the sound.
 - Rolling rock: `games/hill.rs` plays it, `hill_view.rs` draws it in 3D as one sorted list of triangles, and `hill_art.rs`
   computes its textures and the sky. No shaders, so it looks the same with wgpu and glow.
+- Drift race: `games/race.rs` plays it, `race_view.rs` draws it with the tools of `hill_view.rs`. Its tracks are `LEVELS` in `rules_race.rs`.
 - `theme.rs`: colours of boards and cards. `web.rs` with `web/bridge.js`: the browser.
 
 ## Checks

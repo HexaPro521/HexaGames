@@ -429,7 +429,7 @@ fn small_and_light() {
     h.state_mut().save.settings.dark = Some(false);
     h.run_steps(3);
     shot(&mut h, "small-list");
-    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word, Game::Picture, Game::Tubes, Game::Sliding, Game::Lamps, Game::Hill] {
+    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word, Game::Picture, Game::Tubes, Game::Sliding, Game::Lamps, Game::Hill, Game::Race] {
         h.state_mut().open(g);
         h.run_steps(3);
         shot(&mut h, &format!("small-{g:?}"));
@@ -635,6 +635,8 @@ fn puzzles_of_the_day() {
 #[test]
 fn lamps_tiles_and_tubes() {
     let mut h = start();
+    h.get_by_label("Lamps").scroll_to_me();
+    h.run_steps(20);
     click(&mut h, "Lamps");
     shot(&mut h, "lamps");
     while let Some(i) = h.state().save.lamps.as_ref().unwrap().lamps.hint() {
@@ -644,6 +646,8 @@ fn lamps_tiles_and_tubes() {
     assert!(h.state().save.stats.get("lamps-won") == 1 && h.state().save.stats.get("lamps-5") > 0);
     key(&mut h, Key::Escape);
 
+    h.get_by_label("Sliding tiles").scroll_to_me();
+    h.run_steps(20);
     click(&mut h, "Sliding tiles");
     shot(&mut h, "sliding");
     let g = h.state_mut().save.sliding.as_mut().unwrap();
@@ -654,6 +658,8 @@ fn lamps_tiles_and_tubes() {
     assert!(h.state().save.sliding.as_ref().unwrap().tiles.done() && h.state().save.stats.get("sliding-4") == 2);
     key(&mut h, Key::Escape);
 
+    h.get_by_label("Colour tubes").scroll_to_me();
+    h.run_steps(20);
     click(&mut h, "Colour tubes");
     shot(&mut h, "tubes");
     let way = h.state().save.tubes.as_ref().unwrap().water.way(20_000).unwrap();
@@ -665,4 +671,100 @@ fn lamps_tiles_and_tubes() {
     }
     assert!(h.state().save.tubes.as_ref().unwrap().water.done() && h.state().save.stats.get("tubes-won") == 1);
     shot(&mut h, "tubes-done");
+}
+
+#[test]
+fn a_race_with_drifts() {
+    use hexagames::games::rules_race::{Event, LAPS, LEVELS, Race};
+    for (size, name) in [((960.0, 760.0), "race"), ((390.0, 844.0), "race-phone")] {
+        let (mut h, _) = start_with(None, size);
+        h.state_mut().save.settings.motion = Some(true);
+        h.state_mut().open(Game::Race);
+        h.run_steps(3);
+        shot(&mut h, &format!("{name}-tracks"));
+        // Every track is open from the start, the last one too.
+        h.get_by_label("Track 10: Grand tour").scroll_to_me();
+        h.run_steps(20);
+        click(&mut h, "Track 10: Grand tour");
+        let race = |h: &H| h.state().race.race.clone().unwrap();
+        assert!(h.state().race.on && race(&h).level == 9 && race(&h).hard == 1);
+        click(&mut h, "Tracks");
+        click(&mut h, "Hard");
+        h.get_by_label("Track 1: Green ring").scroll_to_me();
+        h.run_steps(20);
+        click(&mut h, "Track 1: Green ring");
+        assert!(race(&h).level == 0 && race(&h).hard == 2);
+        h.run_steps(2);
+        shot(&mut h, &format!("{name}-start"));
+        if name == "race" {
+            // Keys: gas, then a drift with Space.
+            h.key_down(Key::ArrowUp);
+            let mut n = 0;
+            while race(&h).time < 3.0 && n < 400 {
+                h.step();
+                n += 1;
+            }
+            assert!(race(&h).cars[0].speed() > 15.0, "{}", race(&h).cars[0].speed());
+            h.key_down(Key::ArrowRight);
+            h.key_down(Key::Space);
+            h.run_steps(14);
+            assert!(race(&h).cars[0].drift == 1.0 && race(&h).cars[0].slip() > 0.1);
+            shot(&mut h, "race-drift");
+            for k in [Key::ArrowRight, Key::Space, Key::ArrowUp] {
+                h.key_up(k);
+            }
+        } else {
+            // Fingers: the gas is always on, one steers and the other drifts.
+            let r = h.get_by_label_contains("Race on").rect();
+            let touch = |h: &mut H, id: u64, phase, pos| h.event(eframe::egui::Event::Touch { device_id: eframe::egui::TouchDeviceId(1), id: eframe::egui::TouchId(id), phase, pos, force: None });
+            use eframe::egui::TouchPhase::{End, Start};
+            touch(&mut h, 1, Start, r.center());
+            let mut n = 0;
+            while race(&h).time < 3.0 && n < 400 {
+                h.step();
+                n += 1;
+            }
+            assert!(race(&h).cars[0].speed() > 15.0, "{}", race(&h).cars[0].speed());
+            let b = r.width() * 0.095;
+            touch(&mut h, 2, Start, r.left_bottom() + vec2(b * 3.6, -b * 1.4));
+            touch(&mut h, 3, Start, r.right_bottom() - vec2(b * 1.5, b * 1.4));
+            h.run_steps(14);
+            assert!(race(&h).cars[0].drift == 1.0);
+            shot(&mut h, "race-phone-drift");
+            (1..4).for_each(|i| touch(&mut h, i, End, r.center()));
+        }
+        key(&mut h, Key::P);
+        assert!(!h.state().race.on);
+        let t = race(&h).time;
+        h.run_steps(5);
+        assert!(race(&h).time == t);
+        // Each track on the way.
+        for i in 0..LEVELS.len() {
+            h.state_mut().race.start(i, 1);
+            let mut r = Race::new(i, 1);
+            while r.time < 9.0 + i as f32 {
+                let d = r.robot(0);
+                r.step(&d);
+            }
+            h.state_mut().race.race = Some(r);
+            h.run_steps(12);
+            shot(&mut h, &format!("{name}-{i}"));
+        }
+        // To the end: the time is kept, and the next track is offered.
+        h.state_mut().race.start(0, 0);
+        let mut r = Race::new(0, 0);
+        loop {
+            let d = r.robot(0);
+            assert!(!r.step(&d).iter().any(|e| matches!(e, Event::Finish(_))));
+            if r.cars[0].done > r.track.long() * LAPS as f32 - 12.0 {
+                break;
+            }
+        }
+        h.state_mut().race.race = Some(r);
+        h.run_steps(40);
+        assert!(race(&h).over() && h.state().save.stats.get("race-0-time") > 3000 && (1..7).contains(&h.state().save.stats.get("race-0-place")));
+        shot(&mut h, &format!("{name}-end"));
+        click(&mut h, "Next track");
+        assert!(race(&h).level == 1 && !race(&h).over());
+    }
 }

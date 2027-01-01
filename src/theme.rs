@@ -44,6 +44,10 @@ pub const WORD_ELSEWHERE: Color32 = hex(0xB07A12);
 /// Signs and the energy over the picture of the rolling rock.
 pub const HILL_WARN: Color32 = hex(0xD93636);
 pub const HILL_ENERGY: Color32 = hex(0x2FB6CC);
+/// The race: what a drift has earned, and glowing lava.
+pub const RACE_SMALL: Color32 = hex(0x6CC4F2);
+pub const RACE_LARGE: Color32 = hex(0xF29A2E);
+pub const RACE_LAVA: Color32 = hex(0xE0561B);
 pub const SNAKE_HEAD: Color32 = hex(0x67E8F9);
 pub const SNAKE_BODY: Color32 = hex(0x3BA9BD);
 pub const SNAKE_FOOD: Color32 = hex(0xE05BEF);

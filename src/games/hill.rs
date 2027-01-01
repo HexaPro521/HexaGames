@@ -235,7 +235,7 @@ impl HillGame {
             text(paint, pos2(bar.left() + 42.0, bar.bottom() + 16.0), &format!("Points x{}", (1 + h.row / 5).min(5)), bold(16.0), 1.0);
         }
         if h.dist == 0.0 {
-            let font = bold((r.width() / 20.0).clamp(14.0, 22.0));
+            let font = bold((r.width() / 24.0).clamp(12.0, 22.0));
             for (i, t) in ["Energy is size: knock things down to grow.", "Go around what has a red sign.", "Jump: Space, or flick up"].iter().enumerate() {
                 text(paint, pos2(r.center().x, r.top() + r.height() * 0.42 + i as f32 * font.size * 1.5), t, font.clone(), 1.0);
             }
@@ -246,7 +246,7 @@ impl HillGame {
     }
 }
 
-fn text(paint: &Painter, at: Pos2, t: &str, font: FontId, fade: f32) {
+pub fn text(paint: &Painter, at: Pos2, t: &str, font: FontId, fade: f32) {
     paint.text(at + vec2(1.0, 1.5), Align2::CENTER_CENTER, t, font.clone(), Color32::BLACK.gamma_multiply(0.7 * fade));
     paint.text(at, Align2::CENTER_CENTER, t, font, Color32::WHITE.gamma_multiply(fade));
 }

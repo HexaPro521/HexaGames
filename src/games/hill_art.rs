@@ -482,18 +482,19 @@ impl Canvas {
 /// What far things fade to.
 pub const HAZE: [f32; 3] = [0.77, 0.83, 0.87];
 
+/// The right end goes on at the left one, so that the picture can surround the eye.
 fn sky() -> ColorImage {
     let mut c = Canvas { w: SKY[0], px: vec![[0.0; 4]; SKY[0] * SKY[1]] };
     // For each row of mountains: how high, how rough, its colour and how much haze lies before it.
-    let rows: [(f32, f32, f32, Rgb, f32); 4] = [(120.0, 150.0, 0.0, [0.46, 0.48, 0.54], 0.42), (66.0, 110.0, 300.0, [0.34, 0.4, 0.4], 0.36), (38.0, 90.0, 700.0, [0.25, 0.34, 0.22], 0.3), (20.0, 60.0, 900.0, [0.22, 0.32, 0.15], 0.3)];
+    let rows: [(f32, i32, f32, Rgb, f32); 4] = [(120.0, 7, 0.0, [0.46, 0.48, 0.54], 0.42), (66.0, 9, 300.0, [0.34, 0.4, 0.4], 0.36), (38.0, 11, 700.0, [0.25, 0.34, 0.22], 0.3), (20.0, 17, 900.0, [0.22, 0.32, 0.15], 0.3)];
     let ridge = |k: usize, x: f32| {
-        let (high, wide, at, ..) = rows[k];
-        let n = fbm(x / wide + at, k as f32 * 7.3, 0, 6, 130 + k as u32);
+        let (high, times, at, ..) = rows[k];
+        let n = fbm(x / SKY[0] as f32 * times as f32 + at, k as f32 * 7.3, times, 6, 130 + k as u32);
         let sharp = 1.0 - (n * 2.0 - 1.0).abs();
-        high * (0.25 + 0.75 * if k < 2 { sharp * sharp } else { n }) + if k == 3 { noise(x / 2.5, 0.0, 0, 8) * 5.0 } else { 0.0 }
+        high * (0.25 + 0.75 * if k < 2 { sharp * sharp } else { n }) + if k == 3 { noise(x / SKY[0] as f32 * 410.0, 0.0, 410, 8) * 5.0 } else { 0.0 }
     };
     let tops: Vec<[f32; 4]> = (0..SKY[0]).map(|x| [0, 1, 2, 3].map(|k| ridge(k, x as f32))).collect();
-    c.fill([0.0, 0.0, SKY[0] as f32, SKY[1] as f32], |x, y| {
+    let all = |x: f32, y: f32| {
         let up = SKY_LINE - y;
         let e = (up / SKY_LINE).clamp(0.0, 1.0);
         let mut col = blend(HAZE, [0.24, 0.46, 0.78], e.powf(0.5));
@@ -507,7 +508,7 @@ fn sky() -> ColorImage {
             col = blend(col, white, cover * 0.92);
         }
         for (k, (high, _, _, own, haze)) in rows.iter().enumerate() {
-            let top = tops[x as usize][k];
+            let top = tops[(x as i32).rem_euclid(SKY[0] as i32) as usize][k];
             let below = top - up;
             if below <= 0.0 {
                 continue;
@@ -526,7 +527,12 @@ fn sky() -> ColorImage {
             let fog = haze + (1.0 - haze) * smooth(high * 0.8, 0.0, up) * 0.6;
             col = blend(col, blend(m, HAZE, fog), below.min(1.0));
         }
-        (col, 1.0)
+        col
+    };
+    let wide = SKY[0] as f32;
+    c.fill([0.0, 0.0, wide, SKY[1] as f32], |x, y| {
+        let over = smooth(wide - 170.0, wide, x);
+        (if over > 0.0 { blend(all(x, y), all(x - wide, y), over) } else { all(x, y) }, 1.0)
     });
     c.image()
 }
@@ -538,6 +544,11 @@ pub fn pictures() -> [ColorImage; 2] {
     c.plants();
     c.biomes();
     [c.image(), sky()]
+}
+/// One tile cut out, so that it can be repeated without an end.
+pub fn cut(from: &ColorImage, p: Place) -> ColorImage {
+    let (x, y, w, h) = (p[0] as usize, p[1] as usize, p[2] as usize, p[3] as usize);
+    ColorImage::new([w, h], (0..w * h).map(|i| from.pixels()[(y + i / w) * from.resolution()[0] + x + i % w]).collect())
 }
 pub fn load(ctx: &Context) -> [TextureHandle; 2] {
     let [a, s] = pictures();
