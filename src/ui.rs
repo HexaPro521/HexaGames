@@ -407,6 +407,7 @@ impl Games {
         {
             let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word, picture, mahjong, tubes, sliding, lamps, race_maps, race_ghosts } = &mut self.save;
             let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, maps: race_maps, ghosts: race_ghosts, moving, sound: settings.sound, now };
+            crate::hands::want(page == Some(Game::Race) && cx.stats.get("race-tilt") == 1);
             let mut game: Option<&mut dyn Play> = match page {
                 None => None,
                 Some(Game::Chess) => chess.as_mut().map(|g| g as _),

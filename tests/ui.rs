@@ -1145,3 +1145,53 @@ fn race_crashes() {
         shot(&mut h, &format!("{name}-dents"));
     }
 }
+
+/// Two ways to drive with a phone: arrows, or turning it; and with or without a button for the gas.
+#[test]
+fn race_by_turning_the_phone() {
+    use eframe::egui::{Event, TouchDeviceId, TouchId, TouchPhase, pos2};
+    use hexagames::hands;
+    hands::pretend(None);
+    let (mut h, _) = start_with(None, (390.0, 844.0));
+    h.state_mut().save.settings.motion = Some(true);
+    h.state_mut().open(Game::Race);
+    h.run_steps(3);
+    let touch = |h: &mut H, phase, x: f32, y: f32| h.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos: pos2(x, y), force: None });
+    let begin = |h: &mut H, label: &str| {
+        h.get_by_label(label).scroll_to_me();
+        h.run_steps(20);
+        click(h, label);
+    };
+    let car = |h: &H| h.state().race.race.as_ref().map(|r| (r.cars[0].yaw, r.cars[0].speed(), r.time)).unwrap();
+    let to = |h: &mut H, time: f32| (0..900).for_each(|_| if car(h).2 < time { h.step() });
+    // Once the screen was touched, the car drives off without waiting for a finger.
+    touch(&mut h, TouchPhase::Start, 5.0, 840.0);
+    h.step();
+    touch(&mut h, TouchPhase::End, 5.0, 840.0);
+    begin(&mut h, "Turning the phone");
+    shot(&mut h, "turn-settings");
+    begin(&mut h, "Track 1: Green ring");
+    h.run_steps(3);
+    shot(&mut h, "turn-no-answer");
+    hands::pretend(Some(0.0));
+    to(&mut h, 1.0);
+    assert!(car(&h).1 > 5.0, "{:?}", car(&h));
+    shot(&mut h, "turn-ready");
+    let old = car(&h).0;
+    hands::pretend(Some(20.0));
+    to(&mut h, 2.0);
+    let right = car(&h).0;
+    hands::pretend(Some(-25.0));
+    to(&mut h, 3.6);
+    assert!(right - old > 0.15 && car(&h).0 < right - 0.1, "{old} {right} {}", car(&h).0);
+    click(&mut h, "Tracks");
+    begin(&mut h, "Gas button");
+    begin(&mut h, "Track 1: Green ring");
+    to(&mut h, 1.0);
+    assert!(car(&h).1 < 1.0, "{:?}", car(&h));
+    shot(&mut h, "turn-gas");
+    touch(&mut h, TouchPhase::Start, 330.0, 780.0);
+    to(&mut h, 2.5);
+    shot(&mut h, "turn-gas-held");
+    assert!(car(&h).1 > 8.0, "{:?}", car(&h));
+}

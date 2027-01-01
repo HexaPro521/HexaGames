@@ -2,6 +2,7 @@ pub mod art;
 pub mod games;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gpu;
+pub mod hands;
 pub mod motion;
 pub mod rng;
 pub mod sound;

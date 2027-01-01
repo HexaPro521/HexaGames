@@ -4,6 +4,7 @@ use super::race_make::Maker;
 use super::race_view::{Bit, CHOICE, Puff, Skid, View, height, paint_of};
 use super::rules_race::{BOTS, COUNT, Car, Drive, Event, Kind, LAPS, MAKES, POINTS, Race, STEP, Setup, Track, right};
 use super::rules_tracks::{BIOMES, CUPS, LEVELS, Level, OwnMap};
+use crate::hands::{self, Hands, Pads};
 use crate::theme;
 use crate::ui::{Cx, Heard, Play, bold, direction, status};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Key, Modifiers, Painter, Pos2, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TouchId, TouchPhase, Ui, Vec2, WidgetInfo, pos2, vec2};
@@ -491,6 +492,10 @@ fn card(ui: &mut Ui, cx: &Cx, size: Vec2, l: &Level, (line, long): &Line, id: us
     paint.text(pos2(r.center().x, r.top() + 155.0), Align2::CENTER_CENTER, best, FontId::proportional(12.0), p.dim);
     (r, resp.clicked())
 }
+/// How this player drives on a phone.
+pub fn hands(cx: &Cx) -> Hands {
+    Hands { tilt: cx.stats.get("race-tilt") == 1, gas: cx.stats.get("race-gas") == 1 }
+}
 /// What was chosen for the next race. Numbers are kept one higher, because 0 means that nothing was chosen.
 pub fn setup(cx: &Cx) -> Setup {
     let first = Setup::default();
@@ -557,6 +562,17 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
             });
         }
         cx.stats.set("race-noghost", !ghosts as u32);
+        if hands::offered(small || ui.input(|i| i.has_touch_screen())) {
+            let mut h = hands(cx);
+            ui.horizontal(|ui| {
+                ui.label("Steer with");
+                ui.selectable_value(&mut h.tilt, false, "Arrows");
+                ui.selectable_value(&mut h.tilt, true, "Turning the phone");
+            });
+            ui.checkbox(&mut h.gas, "Gas button").on_hover_text("Otherwise the gas is always on");
+            cx.stats.set("race-tilt", h.tilt as u32);
+            cx.stats.set("race-gas", h.gas as u32);
+        }
         let car = |ui: &mut Ui, s: &mut Setup| {
             ui.label("Your car");
             egui::ComboBox::from_id_salt("car").selected_text(MAKES[s.car].name).width(120.0).show_ui(ui, |ui| {
@@ -622,20 +638,6 @@ fn weather(paint: &Painter, r: Rect, snow: bool, time: f32, speed: f32) {
     }
 }
 
-/// The buttons on the screen: left, right, drift and brake.
-struct Pads([(Pos2, f32); 4]);
-impl Pads {
-    fn new(r: Rect) -> Pads {
-        let b = (r.width() * 0.095).clamp(30.0, 48.0);
-        let y = r.bottom() - b * 1.45;
-        Pads([(pos2(r.left() + b * 1.3, y), b), (pos2(r.left() + b * 3.6, y), b), (pos2(r.right() - b * 1.5, y), b * 1.2), (pos2(r.right() - b * 1.4, y - b * 2.5), b * 0.85)])
-    }
-    fn held(&self, fingers: &BTreeMap<u64, Pos2>) -> [bool; 4] {
-        // A finger beside a button counts too, as far as there is room.
-        std::array::from_fn(|i| fingers.values().any(|f| (*f - self.0[i].0).length() < self.0[i].1 * 1.2))
-    }
-}
-
 impl Play for RaceGame {
     fn heard(&self) -> Heard {
         // All sounds are made above, at the moment when something happens.
@@ -689,6 +691,10 @@ impl Play for RaceGame {
             };
         };
         let (level, set, over, name) = (race.level, race.setup, race.over(), race.map.name.to_string());
+        if race.time <= -COUNT + 0.1 && ui.input(|i| i.has_touch_screen()) {
+            // On a phone it drives off without waiting for a finger.
+            self.touch = true;
+        }
         let line = match (race.place, self.on) {
             (Some(p), _) => format!("{} in {}, best lap {}", if set.bots > 0 { place(p) } else { "Finished".into() }, clock((race.cars[0].end.unwrap_or(0.0) * 100.0) as u32), clock((race.best.unwrap_or(0.0) * 100.0) as u32)),
             (_, true) => match &self.cup {
@@ -750,14 +756,20 @@ impl Play for RaceGame {
         } else if !self.on && !over && (pressed.is_some() || space || pause || resp.drag_started()) {
             (self.on, self.last) = (true, cx.now);
         }
-        let pads = Pads::new(r);
+        let ways = hands(cx);
+        // Without an answer from the sensor, the arrows are there.
+        let lean = if ways.tilt { hands::lean() } else { None };
+        let pads = Pads::new(r, Hands { tilt: lean.is_some(), ..ways }, set.drift, false);
         let held = pads.held(&self.fingers);
         if self.on {
             let d = ui.input(|i| {
                 let k = |a: Key, b: Key| i.key_down(a) || i.key_down(b);
                 let steer = (k(Key::ArrowRight, Key::D) || held[1]) as i32 - (k(Key::ArrowLeft, Key::A) || held[0]) as i32;
                 let brake = k(Key::ArrowDown, Key::S) || held[3];
-                Drive { gas: (self.touch || k(Key::ArrowUp, Key::W)) && !brake, brake, steer: steer as f32, drift: set.drift && (i.key_down(Key::Space) || held[2]) }
+                // One thumb cannot hold both the gas and the drift.
+                let gas = k(Key::ArrowUp, Key::W) || self.touch && (!ways.gas || held[4] || held[2]);
+                let steer = if let Some(l) = lean.filter(|_| steer == 0) { hands::wheel(l) } else { steer as f32 };
+                Drive { gas: gas && !brake, brake, steer, drift: set.drift && (i.key_down(Key::Space) || held[2]) }
             });
             let dt = ui.input(|i| i.stable_dt).min(0.05);
             // Back to the middle it goes faster than away from it.
@@ -791,18 +803,7 @@ impl Play for RaceGame {
         }
         self.signs(&paint, r, race, cx);
         if !race.over() && (self.touch || r.width() < 520.0) {
-            for (i, (at, b)) in pads.0.iter().enumerate().filter(|(i, _)| match i {
-                2 => set.drift,
-                _ => true,
-            }) {
-                paint.circle(*at, *b, if held[i] { cx.p.accent.gamma_multiply(0.55) } else { Color32::from_black_alpha(90) }, Stroke::new(1.5, Color32::from_white_alpha(120)));
-                if i < 2 {
-                    let s = if i == 0 { -1.0 } else { 1.0 } * b * 0.4;
-                    paint.add(Shape::convex_polygon(vec![*at + vec2(s, 0.0), *at + vec2(-s * 0.7, -b * 0.42), *at + vec2(-s * 0.7, b * 0.42)], Color32::WHITE, Stroke::NONE));
-                } else {
-                    text(&paint, *at, ["Drift", "Brake"][i - 2], bold(b * 0.42), 1.0);
-                }
-            }
+            pads.draw(&paint, held, cx.p.accent, bold);
         }
     }
 }
@@ -856,7 +857,16 @@ impl RaceGame {
             text(paint, pos2(r.center().x, r.top() + r.height() * 0.34), w, bold((r.width() / 11.0).clamp(28.0, 54.0)), ((1.1 - age) * 4.0).clamp(0.0, 1.0));
         }
         if race.time < 0.5 && race.time > -COUNT - 1.0 {
-            let mut lines = if self.touch || small { ["The gas is always on, and it gets faster.", "Hold Drift in a curve, then let go."] } else { ["Up: gas. Left and right: steer. Down: brake.", "Hold Space in a curve to drift, then let go for a boost."] };
+            let ways = hands(cx);
+            let mut lines = if self.touch || small {
+                let first = match (ways.tilt, hands::lean().is_some()) {
+                    (true, true) => "Turn the phone like a steering wheel.",
+                    (true, false) => "No tilt signal yet. Tap once.",
+                    _ if ways.gas => "Hold Gas to drive.",
+                    _ => "The gas is always on, and it gets faster.",
+                };
+                [first, "Hold Drift in a curve, then let go."]
+            } else { ["Up: gas. Left and right: steer. Down: brake.", "Hold Space in a curve to drift, then let go for a boost."] };
             if !race.setup.drift {
                 lines[1] = "";
             }
