@@ -881,12 +881,24 @@ fn race_settings_and_own_maps() {
         assert!(map(&h).way.len() == 8 && (map(&h).way[1].0 + 10.3).abs() < 0.3, "{:?}", map(&h).way);
         click(&mut h, "Undo");
         assert!(map(&h) == moved);
+        // Higher and lower.
+        let at = spot(r, EDGE, moved.way[2]);
+        tap(&mut h, at);
+        let slider = h.get_all_by_role(eframe::egui::Role::Slider).last().unwrap().rect();
+        tap(&mut h, slider.center() + vec2(slider.width() * 0.2, 0.0));
+        assert!(map(&h).up(2) > 5.0, "{:?}", map(&h).ups);
+        shot(&mut h, &format!("{name}-high"));
+        h.state_mut().save.race_maps[0] = moved.clone();
         click(&mut h, "Ramps");
+        click(&mut h, " 4 ");
         tap(&mut h, spot(r, EDGE, (-10.3, 1.5)));
+        assert!(map(&h).ramps[0].size == 3);
         assert!(map(&h).ramps.len() == 1, "{:?}", map(&h));
         click(&mut h, "Boosts");
+        click(&mut h, "Gate");
+        click(&mut h, " 5 ");
         tap(&mut h, spot(r, EDGE, (11.0, 1.0)));
-        assert!(map(&h).boosts.len() == 1 && map(&h).ramps.len() == 1, "{:?}", map(&h));
+        assert!(map(&h).boosts.len() == 1 && map(&h).ramps.len() == 1 && (map(&h).boosts[0].size, map(&h).boosts[0].kind) == (4, 1), "{:?}", map(&h));
         h.state_mut().save.race_maps[0].biome = 6;
         h.state_mut().save.race_maps[0].name = "Home ring".into();
         h.run_steps(3);
@@ -1239,5 +1251,34 @@ fn race_out_and_slides() {
         shot(&mut h, &format!("{name}-over"));
         assert!(h.query_by_label_contains("Crashed out").is_some());
         assert!(h.state().save.stats.get("race-7-time") == 0 && h.state().save.stats.get("race-won") == 0);
+    }
+}
+
+/// Hills, gates, a pad and the largest ramp on an own map, from behind the car.
+#[test]
+fn race_up_and_down() {
+    use hexagames::games::rules_race::{Race, Setup};
+    use hexagames::games::rules_tracks::{OwnMap, Put};
+    let mut m = OwnMap { name: "Up and down".into(), hills: 4.0, ..OwnMap::default() };
+    for (i, up) in [(1, 15.0), (2, 35.0), (3, 30.0), (4, -5.0), (5, -25.0)] {
+        m.set_up(i, up);
+    }
+    m.ramps = vec![Put { at: 0.12, size: 4, kind: 0 }, Put { at: 0.62, size: 2, kind: 0 }];
+    m.boosts = vec![Put { at: 0.05, size: 4, kind: 1 }, Put { at: 0.3, size: 2, kind: 1 }, Put { at: 0.42, size: 3, kind: 2 }, Put { at: 0.52, size: 3, kind: 0 }, Put { at: 0.75, size: 0, kind: 0 }];
+    for (name, size) in [("hills", (1200.0, 800.0)), ("hills-phone", (390.0, 844.0))] {
+        let (mut h, _) = start_with(None, size);
+        click(&mut h, "Drift race");
+        h.state_mut().save.race_maps = vec![m.clone()];
+        let mut r = Race::new(1000, m.level(), Setup { bots: 20, ..Setup::default() });
+        let all = r.track.long();
+        for (k, part) in [0.04, 0.11, 0.2, 0.29, 0.41, 0.5, 0.6, 0.72].into_iter().enumerate() {
+            while r.cars[0].done < part * all && r.time < 90.0 {
+                let d = r.robot(0);
+                r.step(&d);
+            }
+            h.state_mut().race.race = Some(r.clone());
+            h.run_steps(3);
+            shot(&mut h, &format!("{name}-{k}"));
+        }
     }
 }

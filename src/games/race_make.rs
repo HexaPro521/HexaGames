@@ -1,8 +1,8 @@
 //! Making an own track for the race: points that are dragged, a biome, hills, and ramps.
 
 use super::race::ground;
-use super::rules_race::Track;
-use super::rules_tracks::{BIOMES, OwnMap, POINTS, SIZES};
+use super::rules_race::{Ramp, Track};
+use super::rules_tracks::{BIOMES, BOOSTERS, HIGH, OwnMap, POINTS, Put, SIZES};
 use crate::theme;
 use crate::ui::Cx;
 use hexa_ui::GAMES;
@@ -20,6 +20,10 @@ pub struct Maker {
     tool: Tool,
     picked: Option<usize>,
     dragging: bool,
+    /// What the next ramp or booster is like.
+    size: u8,
+    speed: u8,
+    kind: u8,
     undo: Vec<OwnMap>,
     /// This press of the mouse is in there already.
     kept: bool,
@@ -44,7 +48,7 @@ fn back(r: Rect, size: f32, p: Pos2) -> (f32, f32) {
 
 impl Maker {
     pub fn new(id: u32) -> Maker {
-        Maker { id, tool: Tool::Road, picked: None, dragging: false, undo: vec![], kept: false, sure: false, road: None }
+        Maker { id, tool: Tool::Road, picked: None, dragging: false, size: 1, speed: 1, kind: 0, undo: vec![], kept: false, sure: false, road: None }
     }
     /// What is wrong with the road, if anything.
     fn look(&mut self, m: &OwnMap) -> Option<&'static str> {
@@ -137,7 +141,7 @@ impl Maker {
             if (ui.add_enabled(can, egui::Button::new("Remove")).on_hover_text("Remove the point").clicked() || key(ui, Modifiers::NONE, Key::Delete)) && can
                 && let Some(i) = self.picked.take()
             {
-                m.way.remove(i);
+                m.remove(i);
             }
             if (ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() || key(ui, Modifiers::COMMAND, Key::Z))
                 && let Some(old) = self.undo.pop()
@@ -146,11 +150,33 @@ impl Maker {
                 cx.maps[at] = old;
             }
         });
+        ui.horizontal_wrapped(|ui| match self.tool {
+            Tool::Road => {
+                let i = self.picked.filter(|i| *i < m.way.len());
+                let mut up = i.map_or(0.0, |i| m.up(i));
+                ui.spacing_mut().slider_width = if small { 150.0 } else { 240.0 };
+                let s = ui.add_enabled(i.is_some(), Slider::new(&mut up, -HIGH..=HIGH).step_by(1.0).suffix(" m").text("Height"));
+                if let Some(i) = i.filter(|_| s.changed()) {
+                    m.set_up(i, up);
+                }
+            }
+            Tool::Ramps => {
+                ui.label("Size");
+                (0..5).for_each(|n| drop(ui.selectable_value(&mut self.size, n, format!(" {} ", n + 1))));
+            }
+            Tool::Boosts => {
+                BOOSTERS.iter().enumerate().for_each(|(k, n)| drop(ui.selectable_value(&mut self.kind, k as u8, *n)));
+                if !small {
+                    ui.label(if self.kind == 2 { "Power" } else { "Speed" });
+                }
+                (0..5).for_each(|n| drop(ui.selectable_value(&mut self.speed, n, format!(" {} ", n + 1))));
+            }
+        });
         let trouble = self.look(&m);
         let hint = match self.tool {
             _ if trouble.is_some() => trouble.unwrap_or_default(),
-            Tool::Road => "Drag the points. Tap the road to add one.",
-            Tool::Boosts => "Tap the road to set a boost strip, tap it again to take it away.",
+            Tool::Road => "Drag the points. Tap the road to add one. Choose a point to make it higher or lower.",
+            Tool::Boosts => ["A strip on the road. Tap the road to set one, and again to take it away.", "A gate over the whole road, also for who flies. Tap the road to set one, and again to take it away.", "It throws cars up. Tap the road to set one, and again to take it away."][self.kind as usize],
             Tool::Ramps => "Tap the road to set a ramp, tap it again to take it away.",
         };
         ui.add_space(4.0);
@@ -210,25 +236,15 @@ impl Maker {
                     let first = along[0];
                     let way = |k: usize| (k + n - first) % n;
                     let after = (1..along.len()).filter(|k| way(along[*k]) <= way(i)).max().unwrap_or(0);
-                    m.way.insert(after + 1, back(r, size, at));
+                    m.insert(after + 1, back(r, size, at), t.up[i]);
                     self.picked = Some(after + 1);
                 }
                 (Tool::Ramps | Tool::Boosts, _, Some(i)) => {
                     let list = if self.tool == Tool::Ramps { &mut m.ramps } else { &mut m.boosts };
-                    let all = t.long();
-                    let here = i as f32 / t.at.len() as f32;
-                    let apart = |r: &f32| {
-                        let d = (r - here).abs();
-                        d.min(1.0 - d) * all
-                    };
-                    let old = list.len();
+                    let (size_of, kind) = if self.tool == Tool::Ramps { (self.size, 0) } else { (self.speed, self.kind) };
                     // On a large map, a finger covers more of the road.
-                    let close = (9.0 / scale(r, size) * 10.0).max(16.0);
-                    list.retain(|r| apart(r) > close);
-                    if list.len() == old && old < 30 {
-                        list.push(here);
-                        list.sort_by(f32::total_cmp);
-                    }
+                    let close = (9.0 / scale(r, size) * 10.0).max(8.0);
+                    OwnMap::put(list, Put { at: i as f32 / t.at.len() as f32, size: size_of, kind }, close / t.long());
                 }
                 _ => self.picked = None,
             }
@@ -240,6 +256,15 @@ impl Maker {
             let line: Vec<Pos2> = t.at.iter().map(|q| spot(r, size, (q[0] / 10.0, q[1] / 10.0))).collect();
             paint.add(Shape::closed_line(line.clone(), Stroke::new((m.half + 7.0) * 2.0 * k, ground(m.biome).gamma_multiply(0.45))));
             paint.add(Shape::closed_line(line.clone(), Stroke::new((m.half * 2.0 * k).max(2.0), p.dim)));
+            // Where it is high it is light, where it is low it is blue.
+            if t.up.iter().any(|u| *u != 0.0) {
+                let step = (line.len() / 500).max(1);
+                for i in (0..line.len()).step_by(step) {
+                    let u = t.up[i] / HIGH;
+                    let c = if u > 0.0 { p.dim.lerp_to_gamma(Color32::WHITE, u) } else { p.dim.lerp_to_gamma(theme::RACE_LOW, -u) };
+                    paint.line_segment([line[i], line[(i + step) % line.len()]], Stroke::new((m.half * 2.0 * k).max(3.0), c));
+                }
+            }
             for i in bad {
                 paint.circle_filled(line[*i], (m.half * k).max(2.0), p.error);
             }
@@ -250,16 +275,21 @@ impl Maker {
             let tip = a + d * 24.0;
             paint.add(Shape::convex_polygon(vec![tip, tip - d * 10.0 + q * 0.7, tip - d * 10.0 - q * 0.7], Color32::WHITE, Stroke::NONE));
             let (ramps, pads) = (t.ramps(&m.level()), t.pads(&m.level(), &[]));
-            for (at, own) in ramps.iter().map(|r| (r, theme::RACE_LARGE)).chain(pads.iter().map(|r| (r, theme::RACE_SMALL))) {
+            let of = |r: &Ramp| [theme::RACE_SMALL, theme::RACE_GATE, theme::RACE_JUMP][r.kind];
+            for (at, own) in ramps.iter().map(|r| (r, theme::RACE_LARGE)).chain(pads.iter().map(|r| (r, of(r)))) {
                 let i = (at.s / t.gap) as usize % line.len();
                 let (a, d) = (line[i], vec2(t.dir[i][0], -t.dir[i][1]));
                 let q = vec2(-d.y, d.x) * 7.0;
-                paint.add(Shape::convex_polygon(vec![a - d * 6.0 - q, a - d * 6.0 + q, a + d * 8.0], own, Stroke::new(1.0, Color32::BLACK)));
+                paint.add(Shape::convex_polygon(vec![a - d * 7.0 - q, a - d * 7.0 + q, a + d * 10.0], own, Stroke::new(1.0, Color32::BLACK)));
+                paint.text(a - d * 2.0, Align2::CENTER_CENTER, at.size + 1, FontId::proportional(10.0), Color32::BLACK);
             }
             if self.tool == Tool::Road {
                 for (i, w) in m.way.iter().enumerate() {
                     let on = self.picked == Some(i);
                     paint.circle(spot(r, size, *w), if on { 9.0 } else { 7.0 }, if on { p.accent } else { p.raised }, Stroke::new(2.0, p.text));
+                    if m.up(i) != 0.0 {
+                        paint.text(spot(r, size, *w) + vec2(11.0, -9.0), Align2::LEFT_CENTER, format!("{:+.0}", m.up(i)), FontId::proportional(12.0), p.text);
+                    }
                 }
             }
             paint.text(r.left_bottom() + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, super::race::length(t.long()), FontId::proportional(13.0), p.dim);
@@ -275,7 +305,7 @@ impl Maker {
                 self.keep(&was);
                 self.kept = down;
             }
-            if m.way != was.way || m.half != was.half {
+            if m.way != was.way || m.ups != was.ups || m.half != was.half {
                 let from = format!("race-{}-", super::race::number(&m));
                 cx.ghosts.retain(|k, _| !k.starts_with(&from));
                 // Another road has other times.

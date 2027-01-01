@@ -47,6 +47,11 @@ pub const HILL_ENERGY: Color32 = hex(0x2FB6CC);
 /// The race: what a drift has earned.
 pub const RACE_SMALL: Color32 = hex(0x6CC4F2);
 pub const RACE_LARGE: Color32 = hex(0xF29A2E);
+/// On a map: gates that give a boost, and pads that throw a car up.
+pub const RACE_GATE: Color32 = hex(0xE86FC0);
+pub const RACE_JUMP: Color32 = hex(0x6FD66B);
+/// On a map, where the road is low.
+pub const RACE_LOW: Color32 = hex(0x2F5FC4);
 /// Glowing lava.
 pub const RACE_LAVA: Color32 = hex(0xE0561B);
 pub const SNAKE_HEAD: Color32 = hex(0x67E8F9);
