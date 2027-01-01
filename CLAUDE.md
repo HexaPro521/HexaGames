@@ -9,7 +9,8 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 - `sound.rs`: the sounds, computed from tones. `Play::heard` of a game tells what changed, and `ui.rs` makes the sound.
 - Rolling rock: `games/hill.rs` plays it, `hill_view.rs` draws it in 3D as one sorted list of triangles, and `hill_art.rs`
   computes its textures and the sky. No shaders, so it looks the same with wgpu and glow.
-- Drift race: `games/race.rs` plays it, `race_view.rs` draws it with the tools of `hill_view.rs`. Its tracks are `LEVELS` in `rules_race.rs`.
+- Drift race: `games/race.rs` plays it, `race_view.rs` draws it with the tools of `hill_view.rs`. Its tracks are `LEVELS` in `rules_tracks.rs`:
+  new ones go to the end, because best times are kept under their numbers. Own maps are `OwnMap` there, made in `race_make.rs` and saved in `Save::race_maps`.
 - `theme.rs`: colours of boards and cards. `web.rs` with `web/bridge.js`: the browser.
 
 ## Checks

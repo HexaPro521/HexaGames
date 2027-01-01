@@ -2,7 +2,7 @@
 
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
-pub const SIZE: [usize; 2] = [2048, 1600];
+pub const SIZE: [usize; 2] = [2048, 1944];
 /// How bright the ground tiles are on average. Their colour comes from the corners of each piece of ground.
 pub const MEAN: f32 = 0.74;
 /// Pixels of the sky for each radian, and the line of the horizon in it.
@@ -41,6 +41,9 @@ pub const PALM: [Place; 2] = [[830.0, 1036.0, 300.0, 480.0], [1425.0, 1346.0, 75
 pub const SNOW_PINE: [Place; 2] = [[1140.0, 1036.0, 150.0, 300.0], [1140.0, 1346.0, 75.0, 150.0]];
 pub const AUTUMN: [Place; 2] = [[1300.0, 1036.0, 240.0, 300.0], [1300.0, 1346.0, 120.0, 150.0]];
 pub const DEAD: [Place; 2] = [[1550.0, 1036.0, 240.0, 400.0], [1550.0, 1440.0, 60.0, 100.0]];
+/// Only the race has these.
+pub const CHERRY: [Place; 2] = [[8.0, 1620.0, 240.0, 300.0], [256.0, 1620.0, 120.0, 150.0]];
+pub const ACACIA: [Place; 2] = [[390.0, 1620.0, 400.0, 300.0], [800.0, 1620.0, 100.0, 75.0]];
 pub const CACTUS: [Place; 2] = [[1800.0, 1036.0, 200.0, 300.0], [1800.0, 1346.0, 50.0, 75.0]];
 
 pub fn hash(x: i32, y: i32, seed: u32) -> f32 {
@@ -469,7 +472,28 @@ impl Canvas {
                 }
             }
         }
-        for [b, small] in [AUTUMN, SNOW_PINE, PALM, CACTUS, DEAD] {
+        // A cherry tree in bloom, and an acacia with its flat crown.
+        self.smaller(LEAFY[0], CHERRY[0]);
+        self.paint(CHERRY[0], |c, x, y| {
+            let k = noise(x * 9.0, y * 10.0, 0, 270);
+            let bloom = blend([2.1, 1.25, 1.55], [2.5, 1.95, 2.1], k);
+            if c[1] > c[0] * 1.02 || y < 0.7 { [0, 1, 2].map(|i| (c[1] * 0.85 + 0.09) * bloom[i]) } else { c }
+        });
+        let b = ACACIA[0];
+        self.stroke(b, false, [200.0, 298.0], [196.0, 190.0], 9.0, [0.3, 0.23, 0.17], 1.0);
+        for (x, y) in [(90.0, 92.0), (140.0, 72.0), (200.0, 64.0), (262.0, 74.0), (318.0, 96.0)] {
+            self.stroke(b, false, [197.0, 196.0], [x, y], 5.5, [0.32, 0.25, 0.18], 1.0);
+        }
+        for s in 0..5200 {
+            // Flat clouds of leaves, the lower ones first and darker.
+            let t = s as f32 / 5200.0;
+            let (cx, cy, w) = [(200.0, 88.0, 176.0), (110.0, 92.0, 92.0), (300.0, 94.0, 86.0), (200.0, 62.0, 138.0), (150.0, 54.0, 84.0), (256.0, 56.0, 80.0)][(t * 6.0) as usize % 6];
+            let (a, q) = (d.both(), d.both());
+            let at = [cx + a * w, cy + q * 24.0 * (1.0 - a * a).max(0.0).sqrt()];
+            let light = 0.42 + 0.34 * (1.0 - q) + t * 0.16 + d.roll() * 0.16;
+            self.dab(b, false, at, 1.8 + d.roll() * 2.8, times([0.42, 0.46, 0.19], light), 0.9);
+        }
+        for [b, small] in [AUTUMN, SNOW_PINE, PALM, CACTUS, DEAD, CHERRY, ACACIA] {
             self.smaller(b, small);
         }
     }

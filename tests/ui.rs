@@ -675,7 +675,8 @@ fn lamps_tiles_and_tubes() {
 
 #[test]
 fn a_race_with_drifts() {
-    use hexagames::games::rules_race::{Event, LAPS, LEVELS, Race};
+    use hexagames::games::{rules_race::{Event, Race, Setup}, rules_tracks::LEVELS};
+    let begin = |h: &mut H, i: usize, set: Setup| h.state_mut().race.start(i, LEVELS[i].clone(), set);
     for (size, name) in [((960.0, 760.0), "race"), ((390.0, 844.0), "race-phone")] {
         let (mut h, _) = start_with(None, size);
         h.state_mut().save.settings.motion = Some(true);
@@ -687,13 +688,16 @@ fn a_race_with_drifts() {
         h.run_steps(20);
         click(&mut h, "Track 10: Grand tour");
         let race = |h: &H| h.state().race.race.clone().unwrap();
-        assert!(h.state().race.on && race(&h).level == 9 && race(&h).hard == 1);
+        assert!(h.state().race.on, "{name}: {:?}", h.get_by_label("Track 10: Grand tour").rect());
+        assert!(race(&h).level == 9 && race(&h).setup == Setup::default(), "{} {:?}", race(&h).level, race(&h).setup);
         click(&mut h, "Tracks");
+        h.get_by_label("Hard").scroll_to_me();
+        h.run_steps(20);
         click(&mut h, "Hard");
         h.get_by_label("Track 1: Green ring").scroll_to_me();
         h.run_steps(20);
         click(&mut h, "Track 1: Green ring");
-        assert!(race(&h).level == 0 && race(&h).hard == 2);
+        assert!(race(&h).level == 0 && race(&h).setup.hard == 2);
         h.run_steps(2);
         shot(&mut h, &format!("{name}-start"));
         if name == "race" {
@@ -740,8 +744,10 @@ fn a_race_with_drifts() {
         assert!(race(&h).time == t);
         // Each track on the way.
         for i in 0..LEVELS.len() {
-            h.state_mut().race.start(i, 1);
-            let mut r = Race::new(i, 1);
+            // Half of them full of cars and things.
+            let set = if i % 2 == 1 { Setup { bots: 64, things: true, ..Setup::default() } } else { Setup { things: true, ..Setup::default() } };
+            begin(&mut h, i, set);
+            let mut r = Race::new(i, LEVELS[i].clone(), set);
             while r.time < 9.0 + i as f32 {
                 let d = r.robot(0);
                 r.step(&d);
@@ -750,13 +756,41 @@ fn a_race_with_drifts() {
             h.run_steps(12);
             shot(&mut h, &format!("{name}-{i}"));
         }
+        // Before a ramp, on it, in the air, and through what lies on the road.
+        for (k, level, from) in [(0, 0, -16.0), (1, 2, 6.0), (2, 7, 22.0), (3, 13, 8.5)] {
+            let set = Setup { things: true, ..Setup::default() };
+            begin(&mut h, level, set);
+            let mut r = Race::new(level, LEVELS[level].clone(), set);
+            let s = r.ramps[0].s;
+            while r.cars[0].done < s + from {
+                let d = r.robot(0);
+                r.step(&d);
+            }
+            assert!(k < 2 || r.cars[0].up > 1.0, "{k} {:?}", r.cars[0]);
+            h.state_mut().race.race = Some(r);
+            h.run_steps(2);
+            shot(&mut h, &format!("{name}-ramp-{k}"));
+        }
+        for (k, level) in [0, 4].into_iter().enumerate() {
+            let set = Setup { things: true, bots: 20, ..Setup::default() };
+            begin(&mut h, level, set);
+            let mut r = Race::new(level, LEVELS[level].clone(), set);
+            while !(r.time > 5.0 && r.things.iter().any(|x| x.hit && x.up > 0.6 && (x.at[0] - r.cars[0].at[0]).hypot(x.at[1] - r.cars[0].at[1]) < 20.0)) && r.time < 80.0 {
+                let d = r.robot(0);
+                r.step(&d);
+            }
+            h.state_mut().race.race = Some(r);
+            h.run_steps(2);
+            shot(&mut h, &format!("{name}-things-{k}"));
+        }
         // To the end: the time is kept, and the next track is offered.
-        h.state_mut().race.start(0, 0);
-        let mut r = Race::new(0, 0);
+        let set = Setup { hard: 0, ..Setup::default() };
+        begin(&mut h, 0, set);
+        let mut r = Race::new(0, LEVELS[0].clone(), set);
         loop {
             let d = r.robot(0);
             assert!(!r.step(&d).iter().any(|e| matches!(e, Event::Finish(_))));
-            if r.cars[0].done > r.track.long() * LAPS as f32 - 12.0 {
+            if r.cars[0].done > r.track.long() * 3.0 - 12.0 {
                 break;
             }
         }
@@ -766,5 +800,108 @@ fn a_race_with_drifts() {
         shot(&mut h, &format!("{name}-end"));
         click(&mut h, "Next track");
         assert!(race(&h).level == 1 && !race(&h).over());
+    }
+}
+
+#[test]
+fn race_settings_and_own_maps() {
+    use hexagames::games::{race_make::spot, rules_race::Race, rules_tracks::BIOMES};
+    for (size, name) in [((960.0, 760.0), "map"), ((390.0, 844.0), "map-phone")] {
+        let (mut h, out) = start_with(None, size);
+        h.state_mut().open(Game::Race);
+        h.run_steps(3);
+        // The settings are used, and kept.
+        click(&mut h, "Drift");
+        click(&mut h, "Obstacles");
+        h.state_mut().save.stats.set("race-bots", 65);
+        h.state_mut().save.stats.set("race-laps", 8);
+        h.run_steps(3);
+        shot(&mut h, &format!("{name}-settings"));
+        h.get_by_label("Track 13: Moonlight").scroll_to_me();
+        h.run_steps(20);
+        shot(&mut h, &format!("{name}-more"));
+        // Nothing is wider than the window.
+        assert!(h.get_by_label("Track 14: Red planet").rect().right() <= size.0);
+        click(&mut h, "Track 13: Moonlight");
+        let r = h.state().race.race.clone().unwrap();
+        assert!(r.cars.len() == 65 && r.setup.laps == 7 && !r.setup.drift && !r.things.is_empty());
+        h.run_steps(3);
+        shot(&mut h, &format!("{name}-many"));
+        click(&mut h, "Tracks");
+
+        // A new map: drag a point, add one, set a ramp, take a step back.
+        click(&mut h, "New map");
+        assert!(h.state().save.race_maps.len() == 1);
+        let map = |h: &H| h.state().save.race_maps[0].clone();
+        let r = h.get_by_label("Map").rect();
+        let first = map(&h);
+        let (a, b) = (spot(r, first.way[3]), spot(r, (14.0, 18.0)));
+        h.drag_at(a);
+        h.run_steps(2);
+        h.hover_at(a + (b - a) * 0.5);
+        h.run_steps(2);
+        h.hover_at(b);
+        h.run_steps(2);
+        h.drop_at(b);
+        h.run_steps(3);
+        let moved = map(&h);
+        assert!((moved.way[3].0 - 14.0).abs() < 0.3 && (moved.way[3].1 - 18.0).abs() < 0.3, "{:?}", moved.way);
+        let tap = |h: &mut H, p| {
+            h.drag_at(p);
+            h.step();
+            h.drop_at(p);
+            h.run_steps(3);
+        };
+        // On the long straight between the first two points.
+        tap(&mut h, spot(r, (-10.3, 0.5)));
+        assert!(map(&h).way.len() == 8 && (map(&h).way[1].0 + 10.3).abs() < 0.3, "{:?}", map(&h).way);
+        click(&mut h, "Undo");
+        assert!(map(&h) == moved);
+        click(&mut h, "Ramps");
+        tap(&mut h, spot(r, (-10.3, 1.5)));
+        assert!(map(&h).ramps.len() == 1, "{:?}", map(&h));
+        h.state_mut().save.race_maps[0].biome = 6;
+        h.state_mut().save.race_maps[0].name = "Home ring".into();
+        h.run_steps(3);
+        shot(&mut h, &format!("{name}-make"));
+
+        // A road through itself cannot be driven.
+        let good = map(&h);
+        h.state_mut().save.race_maps[0].way[3] = (-14.0, 0.0);
+        h.run_steps(3);
+        shot(&mut h, &format!("{name}-wrong"));
+        click(&mut h, "Drive");
+        assert!(h.state().race.race.is_none());
+        h.state_mut().save.race_maps[0] = good.clone();
+        h.run_steps(3);
+        click(&mut h, "Drive");
+        let r = h.state().race.race.clone().unwrap();
+        assert!(r.map.name == "Home ring" && r.ramps.len() == 1 && r.level == 1001);
+        let mut r = Race::new(r.level, r.map, r.setup);
+        while r.time < 12.0 {
+            let d = r.robot(0);
+            r.step(&d);
+        }
+        h.state_mut().race.race = Some(r);
+        h.run_steps(5);
+        shot(&mut h, &format!("{name}-drive"));
+        click(&mut h, "Edit");
+        click(&mut h, "Tracks");
+        h.run_steps(3);
+        shot(&mut h, &format!("{name}-own"));
+        h.get_by_label("Your track: Home ring");
+
+        // It is there again the next time, and nonsense is not.
+        h.run_steps(200);
+        let saved = out.borrow().clone();
+        let (h2, _) = start_with(Some(saved.clone()), size);
+        assert!(h2.state().save.race_maps == vec![good.clone()], "{}", saved.len());
+        let (h3, _) = start_with(Some(saved.replace("\"biome\":6", "\"biome\":66")), size);
+        assert!(h3.state().save.race_maps.is_empty() && BIOMES.len() == 12);
+        click(&mut h, "Edit");
+        click(&mut h, "Delete");
+        assert!(h.state().save.race_maps.len() == 1);
+        click(&mut h, "Really delete?");
+        assert!(h.state().save.race_maps.is_empty() && h.state().race.maker.is_none());
     }
 }

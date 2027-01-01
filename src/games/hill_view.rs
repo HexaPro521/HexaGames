@@ -81,15 +81,25 @@ pub struct Looks {
     pub grass: Rgb,
     pub dust: Rgb,
     pub sky: Rgb,
+    /// How bright all that stands there is.
+    pub shade: Rgb,
 }
 const GREEN: [Place; 2] = [art::GRASS, art::GRASS_FAR];
-pub const LOOKS: [Looks; 6] = [
-    Looks { base: GREEN, own: [[0.44, 0.52, 0.19], [0.70, 0.62, 0.29]], path: 1.0, dirt: [0.74, 0.6, 0.44], tufts: 1.0, grass: [0.77, 0.84, 0.51], dust: [0.8, 0.72, 0.6], sky: [1.0, 1.0, 1.0] },
-    Looks { base: GREEN, own: [[0.66, 0.42, 0.16], [0.80, 0.60, 0.24]], path: 0.8, dirt: [0.62, 0.45, 0.32], tufts: 0.6, grass: [1.0, 0.76, 0.4], dust: [0.74, 0.6, 0.46], sky: [1.0, 0.92, 0.82] },
-    Looks { base: art::SAND, own: [[0.93, 0.74, 0.48], [1.0, 0.84, 0.60]], path: 0.0, dirt: [0.0; 3], tufts: 0.06, grass: [1.0, 0.86, 0.5], dust: [0.94, 0.8, 0.58], sky: [1.0, 0.90, 0.74] },
-    Looks { base: art::SNOW, own: [[1.22, 1.27, 1.34], [1.34, 1.36, 1.38]], path: 0.25, dirt: [0.66, 0.62, 0.6], tufts: 0.07, grass: [0.85, 0.85, 0.75], dust: [0.95, 0.97, 1.0], sky: [0.93, 0.96, 1.0] },
-    Looks { base: GREEN, own: [[0.24, 0.44, 0.13], [0.38, 0.54, 0.18]], path: 0.8, dirt: [0.56, 0.38, 0.25], tufts: 1.5, grass: [0.5, 0.82, 0.36], dust: [0.62, 0.5, 0.38], sky: [0.88, 1.0, 0.90] },
-    Looks { base: art::ASH, own: [[1.0, 0.94, 0.9], [1.15, 1.08, 1.05]], path: 0.0, dirt: [0.0; 3], tufts: 0.0, grass: [0.0; 3], dust: [0.4, 0.36, 0.35], sky: [0.70, 0.46, 0.40] },
+/// The rolling rock comes through the first six, the race has them all.
+pub const LOOKS: [Looks; 12] = [
+    Looks { base: GREEN, own: [[0.44, 0.52, 0.19], [0.70, 0.62, 0.29]], path: 1.0, dirt: [0.74, 0.6, 0.44], tufts: 1.0, grass: [0.77, 0.84, 0.51], dust: [0.8, 0.72, 0.6], sky: [1.0, 1.0, 1.0], shade: PLAIN },
+    Looks { base: GREEN, own: [[0.66, 0.42, 0.16], [0.80, 0.60, 0.24]], path: 0.8, dirt: [0.62, 0.45, 0.32], tufts: 0.6, grass: [1.0, 0.76, 0.4], dust: [0.74, 0.6, 0.46], sky: [1.0, 0.92, 0.82], shade: PLAIN },
+    Looks { base: art::SAND, own: [[0.93, 0.74, 0.48], [1.0, 0.84, 0.60]], path: 0.0, dirt: [0.0; 3], tufts: 0.06, grass: [1.0, 0.86, 0.5], dust: [0.94, 0.8, 0.58], sky: [1.0, 0.90, 0.74], shade: PLAIN },
+    Looks { base: art::SNOW, own: [[1.22, 1.27, 1.34], [1.34, 1.36, 1.38]], path: 0.25, dirt: [0.66, 0.62, 0.6], tufts: 0.07, grass: [0.85, 0.85, 0.75], dust: [0.95, 0.97, 1.0], sky: [0.93, 0.96, 1.0], shade: PLAIN },
+    Looks { base: GREEN, own: [[0.24, 0.44, 0.13], [0.38, 0.54, 0.18]], path: 0.8, dirt: [0.56, 0.38, 0.25], tufts: 1.5, grass: [0.5, 0.82, 0.36], dust: [0.62, 0.5, 0.38], sky: [0.88, 1.0, 0.90], shade: PLAIN },
+    Looks { base: art::ASH, own: [[1.0, 0.94, 0.9], [1.15, 1.08, 1.05]], path: 0.0, dirt: [0.0; 3], tufts: 0.0, grass: [0.0; 3], dust: [0.4, 0.36, 0.35], sky: [0.70, 0.46, 0.40], shade: PLAIN },
+    // Cherry blossom, savanna, night, red planet, swamp and beach.
+    Looks { base: GREEN, own: [[0.50, 0.62, 0.27], [0.80, 0.68, 0.52]], path: 0.35, dirt: [0.86, 0.62, 0.62], tufts: 0.0, grass: [0.0; 3], dust: [0.92, 0.78, 0.8], sky: [1.08, 0.95, 1.02], shade: PLAIN },
+    Looks { base: GREEN, own: [[0.84, 0.66, 0.28], [1.0, 0.80, 0.42]], path: 1.0, dirt: [0.84, 0.5, 0.3], tufts: 0.0, grass: [0.0; 3], dust: [0.86, 0.66, 0.44], sky: [1.1, 0.94, 0.72], shade: [1.05, 1.0, 0.9] },
+    Looks { base: GREEN, own: [[0.10, 0.15, 0.16], [0.14, 0.18, 0.18]], path: 0.6, dirt: [0.15, 0.15, 0.19], tufts: 0.0, grass: [0.0; 3], dust: [0.28, 0.3, 0.38], sky: [0.15, 0.19, 0.34], shade: [0.3, 0.36, 0.52] },
+    Looks { base: art::SAND, own: [[0.84, 0.36, 0.20], [1.0, 0.48, 0.28]], path: 0.0, dirt: [0.0; 3], tufts: 0.0, grass: [0.0; 3], dust: [0.86, 0.46, 0.3], sky: [1.0, 0.66, 0.5], shade: [1.0, 0.86, 0.78] },
+    Looks { base: GREEN, own: [[0.24, 0.31, 0.15], [0.34, 0.34, 0.19]], path: 1.0, dirt: [0.27, 0.25, 0.19], tufts: 0.0, grass: [0.0; 3], dust: [0.42, 0.42, 0.34], sky: [0.62, 0.72, 0.62], shade: [0.74, 0.82, 0.72] },
+    Looks { base: art::SAND, own: [[1.0, 0.82, 0.62], [1.1, 0.92, 0.72]], path: 0.0, dirt: [0.0; 3], tufts: 0.0, grass: [0.0; 3], dust: [0.96, 0.84, 0.68], sky: [1.2, 0.8, 0.64], shade: [1.08, 0.94, 0.82] },
 ];
 pub fn between(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
@@ -251,12 +261,13 @@ impl Turn {
 }
 
 /// A flat side of something built: its corners in a row, and its picture.
+#[derive(Clone)]
 pub struct Side {
     pub at: [V; 4],
     look: Place,
     /// How often the picture is repeated, at most once in each direction.
     part: [f32; 2],
-    own: Rgb,
+    pub own: Rgb,
 }
 pub fn side(at: [V; 4], look: Place, part: [f32; 2], own: Rgb) -> Side {
     Side { at, look, part, own }
@@ -452,6 +463,13 @@ pub fn wild(here: usize, k: f32, high: f32, own: f32) -> ([Place; 2], f32, f32) 
         2 => (art::CACTUS, 0.667, high * 0.5),
         3 => (art::SNOW_PINE, 0.5, high),
         5 => (art::DEAD, 0.6, high * 0.8),
+        6 if k < 0.72 => (art::CHERRY, 0.8, high * 0.95),
+        7 if k < 0.62 => (art::ACACIA, 1.333, high * 0.85),
+        7 => (art::BUSH[1], 1.3, 1.0 + own),
+        9 => (art::DEAD, 0.6, high * 0.5),
+        10 if k < 0.5 => (art::DEAD, 0.6, high),
+        10 if k < 0.85 => (art::LEAFY, 0.8, high * 1.1),
+        11 => (art::PALM, 0.625, high * 1.1),
         1 if k < 0.75 => (art::AUTUMN, 0.8, high * 0.9),
         4 if k < 0.55 => (art::PALM, 0.625, high * 1.05),
         4 if k < 0.85 => (art::LEAFY, 0.8, high),

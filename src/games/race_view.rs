@@ -3,11 +3,21 @@
 //! the ground is cut along these strips.
 
 use super::hill_art::{self as art, HAZE, fbm, hash, noise, smooth};
-use super::hill_view::{Ball, Draw, Eye, LOOKS, PLAIN, Rgb, SUN, Side, Turn, V, between, block, color, haze, inside, light, rim, side, sized, tint, wild};
-use super::rules_race::{Car, LEVELS, Level, ROOM, Race, Track, right};
+use super::hill_view::{Ball, Draw, Eye, LOOKS, Looks, PLAIN, Rgb, SUN, Side, Turn, V, between, block, color, haze, inside, light, rim, side, sized, tint, wild};
+use super::rules_race::{Car, Kind, RAMP, ROOM, Race, Ramp, Thing, Track, right};
+use super::rules_tracks::Level;
 use eframe::egui::{Color32, ColorImage, Context, Mesh, Painter, Pos2, Rect, Shape, TextureHandle, TextureOptions, TextureWrapMode, Vec2, epaint::Vertex, pos2, vec2};
 
-pub const PAINTS: [Rgb; 6] = [[0.85, 0.06, 0.05], [0.07, 0.28, 0.82], [0.95, 0.68, 0.04], [0.08, 0.5, 0.2], [0.86, 0.87, 0.9], [0.45, 0.1, 0.6]];
+const PAINTS: [Rgb; 6] = [[0.85, 0.06, 0.05], [0.07, 0.28, 0.82], [0.95, 0.68, 0.04], [0.08, 0.5, 0.2], [0.86, 0.87, 0.9], [0.45, 0.1, 0.6]];
+/// The colour of a car.
+pub fn paint(i: usize) -> Rgb {
+    if let Some(c) = PAINTS.get(i) {
+        return *c;
+    }
+    // All around the circle of colours, in leaps, so that neighbours differ.
+    let (t, k) = ((i as f32 * 0.618).fract() * 6.0, 0.55 + (i as f32 * 0.37).fract() * 0.4);
+    [0.0f32, 2.0, 4.0].map(|o| (((t + o) % 6.0 - 3.0).abs() - 1.0).clamp(0.05, 1.0) * k)
+}
 /// The kerb beside the road.
 const KERB: f32 = 0.8;
 /// How far one sees, and where the first strip begins.
@@ -45,12 +55,11 @@ struct Prop {
 }
 /// What stands around a track.
 struct Scene {
-    level: usize,
     props: Vec<Prop>,
 }
 impl Scene {
-    fn new(level: usize, t: &Track) -> Scene {
-        let l = &LEVELS[level];
+    fn new(l: &Level, t: &Track) -> Scene {
+        let level = l.biome;
         let free = l.half + ROOM + 1.6;
         let (mut props, n) = (vec![], t.at.len());
         for i in 0..n {
@@ -62,6 +71,7 @@ impl Scene {
                 let at = [p[0] + r[0] * out + t.dir[i][0] * j, p[1] + r[1] * out + t.dir[i][1] * j];
                 // Now and then a house or a tower, with room around it.
                 let kind = match hash(i as i32, k, 590 + level as u32) {
+                    h if h < 0.018 && l.biome == 9 => 0,
                     h if h < 0.012 => 1,
                     h if h < 0.018 => 2,
                     h if h < 0.62 => 0,
@@ -80,7 +90,7 @@ impl Scene {
                 props.push(Prop { kind: 3, at: [t.at[i][0] + r[0] * out, t.at[i][1] + r[1] * out], own: b.signum(), turn: t.dir[i][0].atan2(t.dir[i][1]) });
             }
         }
-        Scene { level, props }
+        Scene { props }
     }
 }
 
@@ -248,6 +258,8 @@ enum Item<'a> {
     Car(usize),
     Puff(&'a Puff),
     Gate,
+    Ramp(&'a Ramp, usize),
+    Thing(&'a Thing),
 }
 
 /// Near and far pictures of one ground.
@@ -261,6 +273,8 @@ pub struct View {
     stones: [Ball; 2],
     hut: Vec<Side>,
     shell: Shell,
+    /// Cone, barrel, tyres and crate.
+    things: [Vec<Side>; 4],
     scene: Option<Scene>,
 }
 
@@ -285,6 +299,20 @@ fn road() -> ColorImage {
     });
     ColorImage::new([256, 256], px.collect())
 }
+/// A place on a ramp: `u` along it, `x` from its left to its right, and `y` from the ground to its top.
+fn on_ramp(t: &Track, l: &Level, r: &Ramp, u: f32, x: f32, y: f32) -> V {
+    let (p, d) = t.spot(r.s + u * RAMP[0]);
+    let (q, w) = (right(d), r.side + x * RAMP[2]);
+    let at = [p[0] + q[0] * w, p[1] + q[1] * w];
+    V(at[0], height(l, at[0], at[1]) + 0.02 + u * RAMP[1] * y, at[1])
+}
+fn shaded(s: &[Side], c: Rgb) -> Vec<Side> {
+    let mut all = s.to_vec();
+    if c != PLAIN {
+        all.iter_mut().for_each(|s| s.own = tint(s.own, c));
+    }
+    all
+}
 fn smaller(p: &ColorImage) -> ColorImage {
     let (w, h) = (p.resolution()[0] / 8, p.resolution()[1] / 8);
     let px = (0..w * h).map(|i| {
@@ -298,7 +326,44 @@ fn smaller(p: &ColorImage) -> ColorImage {
     ColorImage::new([w, h], px.collect())
 }
 
+/// Something round that stands: rings with their height, radius and colour, and a lid.
+fn round(out: &mut Vec<Side>, rings: &[(f32, f32, Rgb)]) {
+    let n = 9;
+    let at = |i: usize, (y, r, _): (f32, f32, Rgb)| {
+        let t = i as f32 / n as f32 * std::f32::consts::TAU;
+        V(t.sin() * r, y, t.cos() * r)
+    };
+    for w in rings.windows(2) {
+        for i in 0..n {
+            out.push(side([at(i, w[1]), at(i + 1, w[1]), at(i + 1, w[0]), at(i, w[0])], art::WHITE, [0.5, 0.5], w[1].2));
+        }
+    }
+    let top = rings[rings.len() - 1];
+    for i in 0..n {
+        let mid = V(0.0, top.0, 0.0);
+        out.push(side([mid, at(i + 1, top), at(i, top), mid], art::WHITE, [0.5, 0.5], top.2));
+    }
+}
+fn made() -> [Vec<Side>; 4] {
+    let [mut cone, mut barrel, mut tyres, mut crate_] = [const { vec![] }; 4];
+    let (orange, white) = ([1.0, 0.34, 0.06], [0.95; 3]);
+    block(&mut cone, V(-0.3, 0.0, -0.3), V(0.3, 0.06, 0.3), art::WHITE, 0.1, orange);
+    round(&mut cone, &[(0.06, 0.24, orange), (0.34, 0.16, orange), (0.55, 0.1, white), (0.8, 0.04, orange)]);
+    let (blue, rim) = ([0.1, 0.3, 0.7], [0.62, 0.64, 0.68]);
+    round(&mut barrel, &[(0.0, 0.36, blue), (0.34, 0.36, blue), (0.37, 0.385, rim), (0.42, 0.36, rim), (0.74, 0.36, blue), (0.77, 0.385, rim), (0.82, 0.36, rim), (1.08, 0.36, blue)]);
+    for i in 0..3 {
+        let (y, c) = (i as f32 * 0.27, if i == 1 { [0.8, 0.8, 0.8] } else { [0.12; 3] });
+        round(&mut tyres, &[(y, 0.38, c), (y + 0.06, 0.46, c), (y + 0.2, 0.46, c), (y + 0.26, 0.36, c)]);
+    }
+    block(&mut crate_, V(-0.55, 0.0, -0.55), V(0.55, 1.1, 0.55), art::WOOD, 0.9, [1.35, 1.2, 0.95]);
+    [cone, barrel, tyres, crate_]
+}
+
 impl View {
+    /// Another track is next.
+    pub fn leave(&mut self) {
+        self.scene = None;
+    }
     pub fn new(ctx: &Context) -> View {
         let [atlas, sky] = art::pictures();
         let again = TextureOptions { wrap_mode: TextureWrapMode::Repeat, ..TextureOptions::LINEAR };
@@ -320,30 +385,31 @@ impl View {
             stones: [Ball::new(1, 31), Ball::new(2, 31)],
             hut,
             shell: Shell::new(),
+            things: made(),
             scene: None,
         }
     }
 
     /// The eye behind a car. `yaw` is where it looks to.
     pub fn eye(race: &Race, r: Rect, yaw: f32, shake: Vec2) -> Eye {
-        let (l, c) = (&LEVELS[race.level], &race.cars[0]);
+        let (l, c) = (&race.map, &race.cars[0]);
         let high = r.height() > r.width();
         let back = if high { 7.8 } else { 6.3 };
         let (s, k) = yaw.sin_cos();
         let (x, z) = (c.at[0] - s * back, c.at[1] - k * back);
         let here = height(l, c.at[0], c.at[1]);
-        let at = V(x, height(l, x, z).max(here - 0.6) + 2.5, z);
+        let at = V(x, height(l, x, z).max(here - 0.6) + 2.5 + c.up * 0.75, z);
         // With more speed it sees more to the sides.
         let wide = 1.0 - (c.speed() / 52.0).clamp(0.0, 1.0) * 0.14;
-        let to = V(c.at[0] + s * 7.0, here * 0.4 + height(l, c.at[0] + s * 14.0, c.at[1] + k * 14.0) * 0.6 + 1.15, c.at[1] + k * 7.0);
+        let to = V(c.at[0] + s * 7.0, here * 0.4 + height(l, c.at[0] + s * 14.0, c.at[1] + k * 14.0) * 0.6 + 1.15 + c.up * 0.5, c.at[1] + k * 7.0);
         Eye::to(at, to, (r.width() * 1.3).min(r.height() * 0.98) * wide, r.center() - vec2(0.0, r.height() * 0.04) + shake)
     }
 
     pub fn show(&mut self, paint: &Painter, r: Rect, eye: &Eye, race: &Race, skids: &[Skid], puffs: &[Puff]) {
-        let l = &LEVELS[race.level];
+        let l = &race.map;
         let t = &race.track;
-        if self.scene.as_ref().is_none_or(|s| s.level != race.level) {
-            self.scene = Some(Scene::new(race.level, t));
+        if self.scene.is_none() {
+            self.scene = Some(Scene::new(l, t));
         }
         let Some(scene) = &self.scene else { return };
         let look = &LOOKS[l.biome];
@@ -360,6 +426,11 @@ impl View {
             2 => [1.25, 1.1, 0.9],
             3 => [1.3, 1.36, 1.45],
             5 => [0.72, 0.68, 0.68],
+            7 => [1.15, 1.05, 0.92],
+            8 => [0.3, 0.34, 0.46],
+            9 => [0.95, 0.72, 0.64],
+            10 => [0.7, 0.74, 0.68],
+            11 => [1.22, 1.06, 0.92],
             _ => PLAIN,
         };
         let mut items: Vec<(f32, Item)> = vec![];
@@ -451,6 +522,14 @@ impl View {
             // Later than the rail beside it, which would else lie over a car that scrapes along it.
             items.push(((d - 5.6).max(NEAR + d * 0.01), Item::Car(i)));
             let (f, q) = (c.front(), right(c.front()));
+            if look.shade[0] < 0.5 && d < 90.0 {
+                // At night, the lights of each car lie on the road before it.
+                let at = |u: f32, v: f32| mark(flat([c.at[0] + q[0] * (u - 0.5) * 5.0 + f[0] * (1.6 + v * 15.0), c.at[1] + q[1] * (u - 0.5) * 5.0 + f[1] * (1.6 + v * 15.0)], 0.0), inside(art::PUFF, 0.03 + u * 0.94, 0.03 + v * 0.94), [1.0, 0.92, 0.68], 0.42);
+                for k in 0..8 {
+                    let (v, w) = (k as f32 / 8.0, (k + 1) as f32 / 8.0);
+                    strips.lay(Layer::Mark, [at(0.0, v), at(1.0, v), at(1.0, w), at(0.0, w)]);
+                }
+            }
             let at = |u: f32, v: f32| {
                 let (a, b) = ((u - 0.5) * 3.0 + 0.16, (v - 0.5) * 6.0 + 0.1);
                 mark(flat([c.at[0] + q[0] * a + f[0] * b, c.at[1] + q[1] * a + f[1] * b], 0.0), blob(u, v), [0.0; 3], 0.85)
@@ -459,6 +538,36 @@ impl View {
                 let (u, v) = ((i % 3) as f32 / 3.0, (i / 3) as f32 / 8.0);
                 let (u1, v1) = (u + 1.0 / 3.0, v + 1.0 / 8.0);
                 strips.lay(Layer::Mark, [at(u, v), at(u1, v), at(u1, v1), at(u, v1)]);
+            }
+        }
+        for (i, ramp) in race.ramps.iter().enumerate() {
+            let p = t.spot(ramp.s).0;
+            let d = strips.deep(V(p[0], 0.0, p[1]));
+            if d < -12.0 || d > SIGHT * 0.9 {
+                continue;
+            }
+            // In three pieces, so that a car on it comes after the piece under it.
+            for k in 0..3 {
+                let near = (0..4).map(|c| {
+                    let p = on_ramp(t, l, ramp, (k + c / 2) as f32 / 3.0, (c % 2) as f32 * 2.0 - 1.0, 0.0);
+                    strips.deep(p)
+                });
+                let d = near.fold(f32::MAX, f32::min);
+                if d > NEAR {
+                    items.push((d, Item::Ramp(&race.ramps[i], k)));
+                }
+            }
+        }
+        for x in &race.things {
+            let d = strips.deep(V(x.at[0], 0.0, x.at[1]));
+            if d < NEAR || d > SIGHT * 0.8 {
+                continue;
+            }
+            items.push((d - 0.5, Item::Thing(x)));
+            if d < 80.0 {
+                let wide = if x.kind == Kind::Boulder { 3.2 } else { 1.5 } + x.up * 0.2;
+                let at = |u: f32, v: f32| mark(flat([x.at[0] + 0.15 + (u - 0.5) * wide, x.at[1] + 0.15 + (v - 0.5) * wide], 0.0), blob(u, v), [0.0; 3], 0.7 / (1.0 + x.up * 0.4));
+                strips.lay(Layer::Mark, [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)]);
             }
         }
         items.extend(puffs.iter().map(|p| (strips.deep(p.at) - 0.4, Item::Puff(p))).filter(|p| p.0 > NEAR));
@@ -551,7 +660,7 @@ impl View {
             }
             while next.peek().is_some_and(|i| i.0 >= z0 || j == 0) {
                 if let Some((d, item)) = next.next() {
-                    self.item(&mut draw, item, d, race, l, look.dust);
+                    self.item(&mut draw, item, d, race, l, look);
                 }
             }
             if !draw.mesh.indices.is_empty() {
@@ -562,31 +671,34 @@ impl View {
         rim(paint, r);
     }
 
-    fn item(&self, draw: &mut Draw, item: Item, d: f32, race: &Race, l: &Level, dust: Rgb) {
+    fn item(&self, draw: &mut Draw, item: Item, d: f32, race: &Race, l: &Level, look: &Looks) {
+        let (dust, shade) = (look.dust, look.shade);
         let a = (1.0 - haze(d) * 0.85).min(((SIGHT - d) / 30.0).clamp(0.0, 1.0));
         let t = &race.track;
         let foot = |p: [f32; 2], up: f32| V(p[0], height(l, p[0], p[1]) + up, p[1]);
+        let draw_at = draw.eye.at;
         match item {
             Item::Prop(p) => match p.kind {
                 0 => {
                     let high = 4.5 + p.own * 5.0;
                     let k = (p.own * 977.0).fract();
-                    let stone = [0.05, 0.05, 0.4, 0.05, 0.05, 0.5][l.biome];
+                    let stone = [0.05, 0.05, 0.4, 0.05, 0.05, 0.5, 0.05, 0.12, 0.05, 1.1, 0.05, 0.15][l.biome];
                     if k < stone {
-                        let c = [[0.9, 0.88, 0.85], [0.85, 0.8, 0.75], [1.0, 0.8, 0.56], [0.9, 0.92, 0.95], [0.8, 0.8, 0.74], [0.44, 0.4, 0.39]][l.biome];
+                        let c = [[0.9, 0.88, 0.85], [0.85, 0.8, 0.75], [1.0, 0.8, 0.56], [0.9, 0.92, 0.95], [0.8, 0.8, 0.74], [0.44, 0.4, 0.39], [0.9, 0.88, 0.85], [0.95, 0.8, 0.62], [0.28, 0.32, 0.44], [0.92, 0.46, 0.3], [0.5, 0.56, 0.46], [1.0, 0.86, 0.7]][l.biome];
                         let s = 0.6 + p.own * 2.0;
                         return draw.ball(&self.stones[(d < 35.0) as usize], foot(p.at, 0.25 * s), V(s, s * 0.75, s * 0.9), Turn::yaw(p.turn), art::STONE, c, a);
                     }
                     let (look, wide, high) = wild(l.biome, k, high, p.own);
                     let c = 0.82 + p.own * 0.3;
-                    draw.sprite(foot(p.at, -0.1), high * wide, high, sized(look, draw.eye.zoom / d.max(0.5) * high), 0.0, color([c, c, c * 0.95], a));
+                    draw.sprite(foot(p.at, -0.1), high * wide, high, sized(look, draw.eye.zoom / d.max(0.5) * high), 0.0, color(tint([c, c, c * 0.95], shade), a));
                 }
-                1 => draw.built(&self.hut, foot(p.at, 0.0), Turn::yaw(p.turn), true, a),
+                1 => draw.built(&shaded(&self.hut, shade), foot(p.at, 0.0), Turn::yaw(p.turn), true, a),
                 2 => {
                     // A tower of stone.
                     let mut s = vec![];
                     block(&mut s, V(-1.5, -1.0, -1.5), V(1.5, 7.0, 1.5), art::BRICK, 0.3, [1.05, 1.02, 0.97]);
                     block(&mut s, V(-1.8, 7.0, -1.8), V(1.8, 7.8, 1.8), art::BRICK, 0.3, [1.0, 0.97, 0.92]);
+                    let s = shaded(&s, shade);
                     draw.built(&s, foot(p.at, 0.0), Turn::yaw(p.turn), true, a);
                 }
                 _ => {
@@ -627,10 +739,10 @@ impl View {
                     draw.quad([a0, b, c, d], [white; 4], [color(own, a); 4]);
                 };
                 let e = p + (q - p) * 0.035;
-                plate([up(p, 0.85), up(e, 0.85), up(e, -0.2), up(p, -0.2)], tint([0.42; 3], light(m)));
+                plate([up(p, 0.85), up(e, 0.85), up(e, -0.2), up(p, -0.2)], tint(tint([0.42; 3], shade), light(m)));
                 // Three bends of the metal, each of which meets the light another way.
                 for (y0, y1, tilt) in [(0.84, 0.72, 0.8), (0.72, 0.56, -0.5), (0.56, 0.44, 0.5)] {
-                    let c = tint([0.72, 0.74, 0.77], light((m + V(0.0, tilt, 0.0)).unit()));
+                    let c = tint(tint([0.72, 0.74, 0.77], shade), light((m + V(0.0, tilt, 0.0)).unit()));
                     plate([up(p, y0), up(q, y0), up(q, y1), up(p, y1)], c);
                 }
             }
@@ -658,15 +770,67 @@ impl View {
                 }
                 draw.built(&s, foot(p, 0.0), turn, false, a);
             }
-            Item::Car(i) => self.car(draw, &race.cars[i], PAINTS[i % 6], l, a),
+            Item::Car(i) => self.car(draw, &race.cars[i], tint(paint(i), shade), l, a),
+            Item::Ramp(ramp, k) => {
+                let (u, w) = (k as f32 / 3.0, (k + 1) as f32 / 3.0);
+                let at = |u: f32, x: f32, y: f32| on_ramp(t, l, ramp, u, x, y);
+                let white = inside(art::WHITE, 0.5, 0.5);
+                let mut plate = |q: [V; 4], c: Rgb| {
+                    let n = (q[1] - q[0]).cross(q[3] - q[0]).unit();
+                    let n = if n.dot(draw.eye.at - q[0]) < 0.0 { n * -1.0 } else { n };
+                    let [Some(p0), Some(p1), Some(p2), Some(p3)] = q.map(|v| draw.eye.see(v).map(|p| p.0)) else { return };
+                    draw.quad([p0, p1, p2, p3], [white; 4], [color(tint(tint(c, shade), light(n)), a); 4]);
+                };
+                let steel = [0.34, 0.36, 0.4];
+                // What is farther away first: the back, the far side, the near side, the top.
+                if k == 2 {
+                    plate([at(1.0, -1.0, 1.0), at(1.0, 1.0, 1.0), at(1.0, 1.0, -0.1), at(1.0, -1.0, -0.1)], steel);
+                }
+                let out = at(0.5, 1.0, 0.0) - at(0.5, -1.0, 0.0);
+                let first = if out.dot(draw_at - at(0.5, 0.0, 0.0)) > 0.0 { -1.0 } else { 1.0 };
+                for x in [first, -first] {
+                    plate([at(u, x, 1.0), at(w, x, 1.0), at(w, x, -0.1), at(u, x, -0.1)], steel);
+                }
+                // Six planks with yellow arrows that show the way up.
+                for i in 0..2 {
+                    let (u0, u1) = (u + i as f32 / 6.0, u + (i + 1) as f32 / 6.0);
+                    plate([at(u0, -1.0, 1.0), at(u1, -1.0, 1.0), at(u1, 1.0, 1.0), at(u0, 1.0, 1.0)], if i == 0 { [0.2, 0.22, 0.26] } else { [0.26, 0.28, 0.32] });
+                }
+                let (u0, u1) = (u + 0.06, u + 0.2);
+                for s in [-1.0f32, 1.0] {
+                    plate([at(u1, 0.0, 1.01), at(u1 + 0.1, 0.0, 1.01), at(u0 + 0.1, 0.72 * s, 1.01), at(u0, 0.72 * s, 1.01)], [1.1, 0.78, 0.06]);
+                    plate([at(u, 0.9 * s, 1.01), at(w, 0.9 * s, 1.01), at(w, s, 1.01), at(u, s, 1.01)], if k % 2 == 0 { [1.0, 0.12, 0.08] } else { [0.95; 3] });
+                }
+            }
+            Item::Thing(x) => {
+                if x.kind == Kind::Boulder {
+                    let c = tint([0.95, 0.92, 0.88], shade);
+                    return draw.ball(&self.stones[(d < 45.0) as usize], foot(x.at, 0.5), V(1.25, 1.0, 1.15), Turn::yaw(x.turn), art::STONE, c, a);
+                }
+                let (which, r) = match x.kind {
+                    Kind::Cone => (0, 0.2),
+                    Kind::Barrel => (1, 0.36),
+                    Kind::Tyres => (2, 0.44),
+                    _ => (3, 0.55),
+                };
+                // It tips over on its rim.
+                let (s, k) = x.tip.sin_cos();
+                let base = Turn::yaw(x.turn);
+                let turn = Turn([base.0[0], base.0[1] * k + base.0[2] * s, base.0[2] * k - base.0[1] * s]);
+                let high = [0.8, 1.08, 0.8, 1.1][which];
+                let lift = x.up + s.abs() * r + (-k).max(0.0) * high;
+                draw.built(&shaded(&self.things[which], shade), foot(x.at, lift), turn, false, a);
+            }
         }
     }
 
     fn car(&self, draw: &mut Draw, c: &Car, paint: Rgb, l: &Level, a: f32) {
         let eye = draw.eye;
-        let foot = V(c.at[0], height(l, c.at[0], c.at[1]), c.at[1]);
-        let up = normal(l, c.at[0], c.at[1]);
+        let foot = V(c.at[0], height(l, c.at[0], c.at[1]) + c.up, c.at[1]);
         let f = c.front();
+        // On a ramp and in the air the nose goes up, then down.
+        let nose = (c.climbs() / c.speed().abs().max(12.0)).clamp(-0.35, 0.35);
+        let up = (normal(l, c.at[0], c.at[1]) - V(f[0], 0.0, f[1]) * nose).unit();
         let side = up.cross(V(f[0], 0.0, f[1])).unit();
         let front = side.cross(up).unit();
         let flat = Turn([side, up, front]);
@@ -712,7 +876,9 @@ impl View {
         const WHEELS: [(f32, f32); 4] = [(-0.84, 1.38), (0.84, 1.38), (-0.84, -1.34), (0.84, -1.34)];
         // Those on the side that one sees come after the body, the others before.
         let seen = |x: f32, z: f32| (side * x.signum()).dot(eye.at - (foot + flat.of(V(x, 0.3, z)))) > 0.0;
-        WHEELS.iter().filter(|w| !seen(w.0, w.1)).for_each(|w| wheel(draw, w.0, w.1));
+        // Far away nobody sees the farther wheels.
+        let near = eye.far(foot) < 60.0;
+        WHEELS.iter().filter(|w| near && !seen(w.0, w.1)).for_each(|w| wheel(draw, w.0, w.1));
 
         let white = inside(art::WHITE, 0.5, 0.5);
         let foot2 = foot + up * 0.02;
@@ -771,6 +937,8 @@ impl View {
 
 #[cfg(test)]
 mod tests {
+    use super::super::rules_race::Setup;
+    use super::super::rules_tracks::LEVELS;
     use super::*;
     use eframe::egui::{LayerId, RawInput};
     use std::time::Instant;
@@ -782,7 +950,10 @@ mod tests {
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 700.0));
         let (mut most, mut spent, mut n) = (0, 0.0, 0);
         for level in 0..LEVELS.len() {
-            let mut race = Race::new(level, 1);
+            // Every other track with all that there can be.
+            let setup = if level % 2 == 0 { Setup { bots: 64, things: true, ..Setup::default() } } else { Setup::default() };
+            let mut race = Race::new(level, LEVELS[level].clone(), setup);
+            view.leave();
             for i in 0..8 {
                 (0..120).for_each(|_| drop(race.step(&race.robot(0))));
                 let eye = View::eye(&race, area, race.cars[0].yaw, Vec2::ZERO);
@@ -801,6 +972,6 @@ mod tests {
             }
         }
         println!("{most} triangles, {:.1} ms for each picture", spent / n as f64 * 1000.0);
-        assert!(most < 80_000, "{most}");
+        assert!(most < 110_000, "{most}");
     }
 }
