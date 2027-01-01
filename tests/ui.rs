@@ -708,10 +708,10 @@ fn a_race_with_drifts() {
             let (p, d) = r.track.spot(r.cars[0].done);
             let c = &mut r.cars[0];
             c.at = [p[0] - d[1] * 5.0, p[1] + d[0] * 5.0];
-            (c.go, c.yaw, c.nitro) = ([d[0] * 24.0, d[1] * 24.0], d[0].atan2(d[1]) - 0.6, 0.3);
+            (c.go, c.yaw) = ([d[0] * 24.0, d[1] * 24.0], d[0].atan2(d[1]) - 0.6);
         };
         if name == "race" {
-            // Keys: gas, then a long curve, which becomes a drift, and nitro with Space.
+            // Keys: gas, then a drift with Space.
             h.key_down(Key::ArrowUp);
             let mut n = 0;
             while race(&h).time < 3.0 && n < 400 {
@@ -723,6 +723,7 @@ fn a_race_with_drifts() {
             h.key_down(Key::ArrowRight);
             h.run_steps(3);
             assert!(race(&h).cars[0].drift == 0.0);
+            h.key_down(Key::Space);
             for _ in 0..90 {
                 if race(&h).cars[0].drift == 1.0 && race(&h).cars[0].slip() > 0.1 {
                     break;
@@ -730,16 +731,12 @@ fn a_race_with_drifts() {
                 h.step();
             }
             assert!(race(&h).cars[0].drift == 1.0 && race(&h).cars[0].slip() > 0.1, "{:?}", race(&h).cars[0]);
-            let tank = race(&h).cars[0].nitro;
-            h.key_down(Key::Space);
-            h.run_steps(3);
-            assert!(tank > 0.0 && race(&h).cars[0].nitro < tank && race(&h).cars[0].boost > 0.0);
             shot(&mut h, "race-drift");
             for k in [Key::ArrowRight, Key::Space, Key::ArrowUp] {
                 h.key_up(k);
             }
         } else {
-            // Fingers: the gas is always on, one steers and the other holds the nitro.
+            // Fingers: the gas is always on, one steers and the other drifts.
             let r = h.get_by_label_contains("Race on").rect();
             let touch = |h: &mut H, id: u64, phase, pos| h.event(eframe::egui::Event::Touch { device_id: eframe::egui::TouchDeviceId(1), id: eframe::egui::TouchId(id), phase, pos, force: None });
             use eframe::egui::TouchPhase::{End, Start};
@@ -760,7 +757,7 @@ fn a_race_with_drifts() {
                 }
                 h.step();
             }
-            assert!(race(&h).cars[0].drift == 1.0 && race(&h).cars[0].boost > 0.0, "{:?}", race(&h).cars[0]);
+            assert!(race(&h).cars[0].drift == 1.0, "{:?}", race(&h).cars[0]);
             shot(&mut h, "race-phone-drift");
             (1..4).for_each(|i| touch(&mut h, i, End, r.center()));
         }
@@ -1099,22 +1096,16 @@ fn race_crashes() {
             h.key_up(Key::ArrowUp);
             shot(&mut h, &format!("{name}-{k}"));
         }
-        // The own car against the rail, with nitro in the tank.
+        // The own car against the rail, after a while on the straight.
         h.state_mut().race.start(0, LEVELS[0].clone(), Setup { bots: 3, ..Setup::default() });
         let mut r = Race::new(0, LEVELS[0].clone(), Setup { bots: 3, ..Setup::default() });
         while r.time < 7.0 {
             let d = r.robot(0);
             r.step(&d);
         }
-        r.cars[0].nitro = 0.7;
         h.state_mut().race.race = Some(r);
         h.key_down(Key::ArrowUp);
-        h.key_down(Key::N);
         h.run_steps(20);
-        h.key_up(Key::N);
-        let c = h.state().race.race.clone().unwrap().cars[0].clone();
-        assert!(c.nitro < 0.65 && c.boost > 0.0, "{c:?}");
-        shot(&mut h, &format!("{name}-nitro"));
         let mut r = h.state().race.race.clone().unwrap();
         let road = r.track.dir[(r.cars[0].done / r.track.gap) as usize];
         r.cars[0].yaw = road[0].atan2(road[1]) + 1.3;
@@ -1137,64 +1128,5 @@ fn race_crashes() {
         let c = h.state().race.race.clone().unwrap().cars[0].clone();
         assert!(c.wreck == 0.0 && c.tumble == 0.0 && c.dents.iter().any(|d| *d > 0.1), "{c:?}");
         shot(&mut h, &format!("{name}-dents"));
-    }
-}
-
-#[test]
-fn race_spins_around() {
-    use hexagames::games::{rules_race::{Race, Setup}, rules_tracks::LEVELS};
-    for (size, name) in [((960.0, 760.0), "spin"), ((390.0, 844.0), "spin-phone")] {
-        let (mut h, _) = start_with(None, size);
-        h.state_mut().open(Game::Race);
-        h.run_steps(3);
-        let set = Setup { bots: 40, ..Setup::default() };
-        h.state_mut().race.start(0, LEVELS[0].clone(), set);
-        let mut r = Race::new(0, LEVELS[0].clone(), set);
-        // In the middle of others.
-        let near = |r: &Race| r.cars[1..].iter().filter(|c| c.wreck == 0.0 && (c.at[0] - r.cars[0].at[0]).hypot(c.at[1] - r.cars[0].at[1]) < 3.4).count();
-        while r.time < 60.0 && !(r.time > 4.0 && near(&r) >= 1 && r.cars[0].wreck == 0.0) {
-            let d = r.robot(0);
-            r.step(&d);
-        }
-        h.state_mut().race.race = Some(r);
-        h.key_down(Key::ArrowUp);
-        h.run_steps(2);
-        let whirl = |h: &H| h.state().race.race.as_ref().unwrap().cars[0].whirl;
-        // Once is only braking.
-        h.key_down(Key::ArrowDown);
-        h.run_steps(3);
-        h.key_up(Key::ArrowDown);
-        h.run_steps(3);
-        assert!(whirl(&h) == 0.0);
-        h.key_down(Key::ArrowDown);
-        h.run_steps(3);
-        h.key_up(Key::ArrowDown);
-        assert!(whirl(&h) > 0.0);
-        for k in 0..3 {
-            h.run_steps(7);
-            shot(&mut h, &format!("{name}-{k}"));
-        }
-        h.run_steps(30);
-        h.key_up(Key::ArrowUp);
-        assert!(whirl(&h) == 0.0);
-        // Two short taps on the button, each within one picture.
-        h.run_steps(60);
-        let r = h.state_mut().race.race.as_mut().unwrap();
-        r.cars.truncate(1);
-        let (p, d) = r.track.spot(r.cars[0].done);
-        let c = &mut r.cars[0];
-        (c.at, c.go, c.wreck) = (p, [d[0] * 20.0, d[1] * 20.0], 0.0);
-        // Where the button is, from how it is laid out.
-        let r = h.get_by_label_contains("Race on").rect();
-        let b = (r.width() * 0.095).clamp(30.0, 48.0);
-        let pos = pos2(r.right() - b * 1.4, r.bottom() - b * 3.95);
-        use eframe::egui::{Event, TouchDeviceId, TouchId, TouchPhase, pos2};
-        let finger = |h: &mut H, phase| h.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(7), phase, pos, force: None });
-        for _ in 0..2 {
-            finger(&mut h, TouchPhase::Start);
-            finger(&mut h, TouchPhase::End);
-            h.run_steps(4);
-        }
-        assert!(whirl(&h) > 0.0);
     }
 }

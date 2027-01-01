@@ -90,10 +90,6 @@ pub struct RaceGame {
     /// Fingers on the screen. Once there was one, the gas is always on.
     fingers: BTreeMap<u64, Pos2>,
     touch: bool,
-    /// Whether the key for the brake is held, when the brake was pressed last, and when twice in a row.
-    braked: bool,
-    first: f64,
-    twice: f64,
     /// When the last race ended.
     ended: f64,
     /// How the keys and buttons turn the wheel, little by little.
@@ -193,10 +189,6 @@ impl RaceGame {
             }
             Event::Jump => "jump",
             Event::Pad => "boost",
-            Event::Whirl => {
-                self.screech = 0.5;
-                "skid"
-            }
             Event::Crash => {
                 self.shake = 0.6;
                 self.word = word("Crash!".into());
@@ -532,9 +524,9 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
             });
         }
         let first = |ui: &mut Ui, s: &mut Setup| {
-            ui.checkbox(&mut s.drift, "Drift").on_hover_text("Keep steering and the car slides. Let go for a boost");
+            ui.checkbox(&mut s.drift, "Drift").on_hover_text("Slide through curves for a boost");
             ui.checkbox(&mut s.things, "Obstacles").on_hover_text("Cones, barrels, crates, tyres and boulders on the road");
-            ui.checkbox(&mut s.pads, "Boosts").on_hover_text("Nitro, and blue strips on the road that give a boost");
+            ui.checkbox(&mut s.pads, "Boosts").on_hover_text("Blue strips on the road that give a boost");
         };
         let mut ghosts = cx.stats.get("race-noghost") == 0;
         let second = |ui: &mut Ui, s: &mut Setup, ghosts: &mut bool| {
@@ -620,7 +612,7 @@ fn weather(paint: &Painter, r: Rect, snow: bool, time: f32, speed: f32) {
     }
 }
 
-/// The buttons on the screen: left, right, nitro and brake.
+/// The buttons on the screen: left, right, drift and brake.
 struct Pads([(Pos2, f32); 4]);
 impl Pads {
     fn new(r: Rect) -> Pads {
@@ -709,7 +701,7 @@ impl Play for RaceGame {
 
         let pressed = direction(ui);
         let (space, pause) = ui.input_mut(|i| {
-            // Who still holds it for the nitro at the finish does not start again at once.
+            // Who still holds it for a drift at the finish does not start again at once.
             let fresh = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Space, pressed: true, repeat: false, .. }));
             (i.consume_key(Modifiers::NONE, Key::Space) && fresh, i.consume_key(Modifiers::NONE, Key::P))
         });
@@ -755,33 +747,13 @@ impl Play for RaceGame {
                 let k = |a: Key, b: Key| i.key_down(a) || i.key_down(b);
                 let steer = (k(Key::ArrowRight, Key::D) || held[1]) as i32 - (k(Key::ArrowLeft, Key::A) || held[0]) as i32;
                 let brake = k(Key::ArrowDown, Key::S) || held[3];
-                Drive { gas: (self.touch || k(Key::ArrowUp, Key::W)) && !brake, brake, steer: steer as f32, drift: set.drift, nitro: set.pads && (k(Key::Space, Key::N) || i.modifiers.shift || held[2]), whirl: false }
+                Drive { gas: (self.touch || k(Key::ArrowUp, Key::W)) && !brake, brake, steer: steer as f32, drift: set.drift && (i.key_down(Key::Space) || held[2]) }
             });
             let dt = ui.input(|i| i.stable_dt).min(0.05);
             // Back to the middle it goes faster than away from it.
             let fast = if d.steer * self.wheel > 0.0 { 9.0 } else { 14.0 };
             self.wheel += (d.steer - self.wheel) * (1.0 - (-fast * dt).exp());
-            // Twice on the brake: once around. Presses are counted, so that very short ones are not missed.
-            let on = |p: Pos2| pads.held(&BTreeMap::from([(0, p)]))[3];
-            let key = ui.input(|i| i.key_down(Key::ArrowDown) || i.key_down(Key::S));
-            let presses = (key && !self.braked) as usize + ui.input(|i| {
-                let touched = i.events.iter().any(|e| matches!(e, egui::Event::Touch { .. }));
-                let press = |e: &&egui::Event| match e {
-                    egui::Event::Touch { phase: TouchPhase::Start, pos, .. } => on(*pos),
-                    egui::Event::PointerButton { pos, pressed: true, .. } => !touched && on(*pos),
-                    _ => false,
-                };
-                i.events.iter().filter(press).count()
-            });
-            self.braked = key;
-            for _ in 0..presses {
-                if cx.now - self.first < 0.45 {
-                    (self.twice, self.first) = (cx.now, 0.0);
-                } else {
-                    self.first = cx.now;
-                }
-            }
-            let d = Drive { steer: self.wheel, whirl: self.twice > 0.0 && cx.now - self.twice < 0.15, ..d };
+            let d = Drive { steer: self.wheel, ..d };
             if ui.input(|i| i.key_down(Key::ArrowUp) || i.key_down(Key::W)) {
                 // Whoever takes the keys drives with them alone.
                 self.touch = false;
@@ -810,7 +782,7 @@ impl Play for RaceGame {
         self.signs(&paint, r, race, cx);
         if !race.over() && (self.touch || r.width() < 520.0) {
             for (i, (at, b)) in pads.0.iter().enumerate().filter(|(i, _)| match i {
-                2 => set.pads,
+                2 => set.drift,
                 _ => true,
             }) {
                 paint.circle(*at, *b, if held[i] { cx.p.accent.gamma_multiply(0.55) } else { Color32::from_black_alpha(90) }, Stroke::new(1.5, Color32::from_white_alpha(120)));
@@ -818,7 +790,7 @@ impl Play for RaceGame {
                     let s = if i == 0 { -1.0 } else { 1.0 } * b * 0.4;
                     paint.add(Shape::convex_polygon(vec![*at + vec2(s, 0.0), *at + vec2(-s * 0.7, -b * 0.42), *at + vec2(-s * 0.7, b * 0.42)], Color32::WHITE, Stroke::NONE));
                 } else {
-                    text(&paint, *at, ["Nitro", "Brake"][i - 2], bold(b * 0.42), 1.0);
+                    text(&paint, *at, ["Drift", "Brake"][i - 2], bold(b * 0.42), 1.0);
                 }
             }
         }
@@ -830,7 +802,6 @@ impl RaceGame {
     fn signs(&self, paint: &Painter, r: Rect, race: &Race, cx: &Cx) {
         let c = &race.cars[0];
         let small = r.width() < 520.0;
-        let touchy = self.touch || small;
         let left = |y: f32, t: &str, size: f32| {
             let at = pos2(r.left() + 14.0, r.top() + y);
             paint.text(at + vec2(1.0, 1.5), Align2::LEFT_CENTER, t, bold(size), Color32::from_black_alpha(180));
@@ -841,16 +812,6 @@ impl RaceGame {
         left(71.0, &clock((c.end.unwrap_or(race.time).max(0.0) * 100.0) as u32), 16.0);
         if race.points >= 1.0 {
             left(92.0, &format!("Drift {:.0}", race.points), 16.0);
-        }
-
-        if race.setup.pads && race.place.is_none() {
-            // The tank.
-            let bar = Rect::from_min_size(pos2(r.left() + 14.0, r.top() + 106.0), vec2(if small { 92.0 } else { 130.0 }, 9.0));
-            paint.rect_filled(bar.expand(1.5), 5.0, Color32::from_black_alpha(140));
-            paint.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * c.nitro, bar.height())), 4.0, theme::RACE_SMALL);
-            if c.nitro > 0.0 && !touchy {
-                left(127.0, "Space: nitro", 12.0);
-            }
         }
 
         // The map, with a dot for each car.
@@ -885,7 +846,7 @@ impl RaceGame {
             text(paint, pos2(r.center().x, r.top() + r.height() * 0.34), w, bold((r.width() / 11.0).clamp(28.0, 54.0)), ((1.1 - age) * 4.0).clamp(0.0, 1.0));
         }
         if race.time < 0.5 && race.time > -COUNT - 1.0 {
-            let mut lines = if self.touch || small { ["The gas is always on.", "Keep steering to drift, then let go.", "Brake twice: spin around."] } else { ["Up: gas. Left and right: steer. Down: brake.", "Keep steering to drift, then let go for a boost. Space: nitro.", "Down twice: spin around and throw others over."] };
+            let mut lines = if self.touch || small { ["The gas is always on, and it gets faster.", "Hold Drift in a curve, then let go."] } else { ["Up: gas. Left and right: steer. Down: brake.", "Hold Space in a curve to drift, then let go for a boost."] };
             if !race.setup.drift {
                 lines[1] = "";
             }
