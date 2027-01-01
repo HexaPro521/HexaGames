@@ -1,9 +1,9 @@
 use super::hill::text;
 use super::hill_view::{LOOKS, V};
 use super::race_make::Maker;
-use super::race_view::{Puff, Skid, View, height, paint as car_paint};
-use super::rules_race::{BOTS, COUNT, Drive, Event, Kind, LAPS, Race, STEP, Setup, Track, right};
-use super::rules_tracks::{BIOMES, LEVELS, Level, OwnMap};
+use super::race_view::{CHOICE, Puff, Skid, View, height, paint_of};
+use super::rules_race::{BOTS, COUNT, Car, Drive, Event, Kind, LAPS, MAKES, POINTS, Race, STEP, Setup, Track, right};
+use super::rules_tracks::{BIOMES, CUPS, LEVELS, Level, OwnMap};
 use crate::theme;
 use crate::ui::{Cx, Heard, Play, bold, direction, status};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Key, Modifiers, Painter, Pos2, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TouchId, TouchPhase, Ui, Vec2, WidgetInfo, pos2, vec2};
@@ -24,6 +24,51 @@ pub fn place(n: usize) -> String {
         _ => "th",
     };
     format!("{n}{end}")
+}
+
+/// Runs, as places in decimetres, where the car points to in thousandths, and how high it is in centimetres.
+pub type Ghosts = BTreeMap<String, Vec<[i16; 4]>>;
+/// So many steps lie between two of these, and so many of them are kept at most.
+const EVERY: usize = 12;
+pub const TAPE: usize = 2500;
+
+/// The car of a run at a time.
+fn ghost(run: &[[i16; 4]], time: f32) -> Option<Car> {
+    let t = time.max(0.0) / (STEP * EVERY as f32);
+    let (i, k) = (t as usize, t.fract());
+    let (a, b) = (run.get(i)?.map(|v| v as f32), run.get(i + 1)?.map(|v| v as f32));
+    let on = |j: usize| a[j] + (b[j] - a[j]) * k;
+    let turn = (b[2] - a[2] + 9424.8).rem_euclid(6283.2) - 3141.6;
+    let mut c = Car::default();
+    (c.at, c.yaw, c.up, c.wheel) = ([on(0) / 10.0, on(1) / 10.0], (a[2] + turn * k) / 1000.0, on(3) / 100.0, time * 60.0);
+    Some(c)
+}
+
+/// What a bot is called. Each of the 128 has another name.
+pub fn called(i: usize) -> String {
+    const FIRST: [&str; 16] = ["Red", "Swift", "Silver", "Wild", "Lucky", "Iron", "Golden", "Silent", "Dusty", "Brave", "Electric", "Frosty", "Crazy", "Blue", "Mighty", "Sunny"];
+    const LAST: [&str; 8] = ["Fox", "Hawk", "Tiger", "Comet", "Badger", "Cobra", "Moose", "Falcon"];
+    if i == 0 {
+        return "You".into();
+    }
+    format!("{} {}", FIRST[(i - 1) % 16], LAST[((i - 1) / 16 + i - 1) % 8])
+}
+
+/// Four races in a row.
+#[derive(Clone)]
+pub struct Cup {
+    pub which: usize,
+    /// How many of its races are over.
+    pub stage: usize,
+    /// For each car.
+    pub points: Vec<u32>,
+}
+impl Cup {
+    fn order(&self) -> Vec<usize> {
+        let mut all: Vec<usize> = (0..self.points.len()).collect();
+        all.sort_by_key(|i| std::cmp::Reverse(self.points[*i]));
+        all
+    }
 }
 
 #[derive(Default)]
@@ -52,11 +97,17 @@ pub struct RaceGame {
     pub maker: Option<Maker>,
     /// The list begins at its top again, where the own tracks are.
     top: bool,
+    pub cup: Option<Cup>,
+    /// This run so far.
+    tape: Vec<[i16; 4]>,
+    ticks: usize,
 }
 
-/// Under which name something about a track is kept. Races of another length than three laps have their own times.
-fn key(level: usize, laps: u32, what: &str) -> String {
-    if laps == 3 || what == "lap" { format!("race-{level}-{what}") } else { format!("race-{level}-{laps}-{what}") }
+/// Under which name something about a track is kept. Races of another length than three laps, the other way round
+/// or in the rain have their own times.
+fn key(level: usize, set: &Setup, what: &str) -> String {
+    let laps = if set.laps == 3 || what == "lap" { String::new() } else { format!("-{}", set.laps) };
+    format!("race-{level}{laps}{}{}-{what}", if set.back { "-back" } else { "" }, if set.rain { "-rain" } else { "" })
 }
 /// Own tracks have numbers far away from the others.
 pub fn number(m: &OwnMap) -> usize {
@@ -93,8 +144,19 @@ impl RaceGame {
             maps: std::mem::take(&mut self.maps),
             own: std::mem::take(&mut self.own),
             maker: self.maker.take(),
+            cup: self.cup.take(),
             ..RaceGame::default()
         };
+    }
+
+    /// The next race of the cup, or its first one again.
+    fn go_on(&mut self, set: Setup) {
+        let Some(cup) = &mut self.cup else { return };
+        if cup.stage >= 4 || cup.points.len() != set.bots + 1 {
+            (cup.stage, cup.points) = (0, vec![0; set.bots + 1]);
+        }
+        let level = cup.which * 4 + cup.stage;
+        self.start(level, LEVELS[level].clone(), set);
     }
 
     fn happened(&mut self, e: Event, cx: &mut Cx) {
@@ -119,6 +181,7 @@ impl RaceGame {
                 "knock"
             }
             Event::Jump => "jump",
+            Event::Pad => "boost",
             Event::Land(t) => {
                 self.shake = 0.22;
                 if t > 0.75 {
@@ -143,11 +206,29 @@ impl RaceGame {
                             cx.stats.set(&k, v);
                         }
                     };
-                    let laps = r.setup.laps;
-                    least(key(r.level, laps, "time"), (r.time * 100.0) as u32, cx);
-                    least(key(r.level, laps, "lap"), (r.best.unwrap_or(r.time) * 100.0) as u32, cx);
-                    if r.setup.bots > 0 {
-                        least(key(r.level, laps, "place"), p as u32, cx);
+                    let set = r.setup;
+                    let (time, old) = (key(r.level, &set, "time"), cx.stats.get(&key(r.level, &set, "time")));
+                    let mine = (r.time * 100.0) as u32;
+                    if (old == 0 || mine < old) && set.laps <= 5 && (2..=TAPE).contains(&self.tape.len()) {
+                        if cx.ghosts.len() >= 40 && !cx.ghosts.contains_key(&time) {
+                            cx.ghosts.pop_first();
+                        }
+                        cx.ghosts.insert(time.clone(), std::mem::take(&mut self.tape));
+                    }
+                    least(time, mine, cx);
+                    least(key(r.level, &set, "lap"), (r.best.unwrap_or(r.time) * 100.0) as u32, cx);
+                    if set.bots > 0 {
+                        least(key(r.level, &set, "place"), p as u32, cx);
+                    }
+                    if let Some(cup) = &mut self.cup {
+                        for (i, n) in r.order().into_iter().zip(POINTS) {
+                            cup.points[i] += n;
+                        }
+                        cup.stage += 1;
+                        if cup.stage == 4 {
+                            let place = 1 + cup.points[1..].iter().filter(|n| **n > cup.points[0]).count() as u32;
+                            least(format!("race-cup-{}", cup.which), place, cx);
+                        }
                     }
                     cx.stats.most("race-drift", r.points as u32);
                     if p == 1 && r.setup.bots > 0 {
@@ -172,6 +253,12 @@ impl RaceGame {
             let Some(r) = &mut self.race else { return };
             let events = r.step(d);
             let (c, l) = (r.cars[0].clone(), &r.map);
+            if r.time >= 0.0 && !r.over() {
+                if self.ticks % EVERY == 0 && self.tape.len() <= TAPE {
+                    self.tape.push([c.at[0] * 10.0, c.at[1] * 10.0, c.yaw * 1000.0, c.up * 100.0].map(|v| v as i16));
+                }
+                self.ticks += 1;
+            }
             // Smoke and lines from the back wheels.
             let (f, q) = (c.front(), right(c.front()));
             let wheels = [-0.84f32, 0.84].map(|s| [c.at[0] - f[0] * 1.34 + q[0] * s, c.at[1] - f[1] * 1.34 + q[1] * s]);
@@ -232,7 +319,7 @@ impl RaceGame {
             self.own = cx.maps.iter().map(|m| (m.clone(), map(&Track::new(&m.level())))).collect();
         }
         let set = setup(cx);
-        let (mut go, mut make) = (None, None);
+        let (mut go, mut make, mut cup) = (None, None, None);
         let mut list = ScrollArea::vertical().auto_shrink(false);
         if std::mem::take(&mut self.top) {
             list = list.vertical_scroll_offset(0.0);
@@ -243,6 +330,7 @@ impl RaceGame {
             let room = ui.available_width();
             settings(ui, cx, set);
             ui.add_space(12.0);
+            cup = cups(ui, cx, room, gap);
             let columns = if (300.0..434.0).contains(&room) { 2 } else { (((room + gap) / (210.0 + gap)) as usize).clamp(1, 5) };
             let size = vec2((room + gap) / columns as f32 - gap - 0.01, 172.0);
             let heads = [(!self.own.is_empty(), self.own.len()), (true, LEVELS.len())];
@@ -250,17 +338,15 @@ impl RaceGame {
                 if !shown {
                     continue;
                 }
-                if heads[0].0 {
-                    ui.label(egui::RichText::new(if own { "Your tracks" } else { "All tracks" }).font(bold(15.0)).color(cx.p.text));
-                    ui.add_space(4.0);
-                }
+                ui.label(egui::RichText::new(if own { "Your tracks" } else { "All tracks" }).font(bold(15.0)).color(cx.p.text));
+                ui.add_space(4.0);
                 for row in (0..many).collect::<Vec<_>>().chunks(columns) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
                         for &i in row {
                             let (id, l, line) = if own { (number(&self.own[i].0), self.own[i].0.level(), &self.own[i].1) } else { (i, LEVELS[i].clone(), &self.maps[i]) };
                             let fine = !own || self.own[i].0.trouble(&Track::new(&l)).1.is_none();
-                            let (r, clicked) = card(ui, cx, size, &l, line, id, set.laps, if own { format!("Your track: {}", l.name) } else { format!("Track {}: {}", i + 1, l.name) }, fine);
+                            let (r, clicked) = card(ui, cx, size, &l, line, id, &set, if own { format!("Your track: {}", l.name) } else { format!("Track {}: {}", i + 1, l.name) }, fine);
                             if own {
                                 let b = Rect::from_min_size(r.right_top() + vec2(-58.0, 6.0), vec2(52.0, 26.0));
                                 if ui.put(b, egui::Button::new("Edit")).on_hover_text("Change this track").clicked() || clicked && !fine {
@@ -277,16 +363,51 @@ impl RaceGame {
                 }
             }
         });
-        if let Some(i) = make {
+        if let Some(which) = cup {
+            self.cup = Some(Cup { which, stage: 0, points: vec![] });
+            self.go_on(set);
+        } else if let Some(i) = make {
             self.maker = Some(Maker::new(cx.maps[i].id));
         } else if let Some((id, l)) = go {
             self.start(id, l, set);
         }
     }
 }
+/// The cups to choose from.
+fn cups(ui: &mut Ui, cx: &Cx, room: f32, gap: f32) -> Option<usize> {
+    let mut out = None;
+    ui.label(egui::RichText::new("Cups: four races in a row").font(bold(15.0)).color(cx.p.text));
+    ui.add_space(4.0);
+    let columns = if room < 560.0 { 2 } else { 4 };
+    let size = vec2((room + gap) / columns as f32 - gap - 0.01, 62.0);
+    for row in [0, 1, 2, 3].chunks(columns) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &i in row {
+                let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+                resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, CUPS[i]));
+                let p = &cx.p;
+                let fill = if resp.is_pointer_button_down_on() { p.active } else if resp.hovered() { p.raised } else { p.panel };
+                ui.painter().rect(r, 10.0, fill, Stroke::new(1.0, if resp.has_focus() { p.accent } else { p.line }), StrokeKind::Inside);
+                let best = match cx.stats.get(&format!("race-cup-{i}")) {
+                    0 => "Not driven yet".into(),
+                    n => format!("Best: {}", place(n as usize)),
+                };
+                ui.painter().text(r.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, CUPS[i], bold(15.0), p.text);
+                ui.painter().text(r.center() + vec2(0.0, 11.0), Align2::CENTER_CENTER, best, FontId::proportional(12.0), p.dim);
+                let names: Vec<_> = LEVELS[i * 4..i * 4 + 4].iter().map(|l| l.name.as_ref()).collect();
+                if resp.on_hover_text(names.join(", ")).clicked() {
+                    out = Some(i);
+                }
+            }
+        });
+        ui.add_space(gap);
+    }
+    out
+}
 /// One track to choose. Returns where it is, and whether it was clicked.
 #[allow(clippy::too_many_arguments)]
-fn card(ui: &mut Ui, cx: &Cx, size: Vec2, l: &Level, line: &[Vec2], id: usize, laps: u32, name: String, fine: bool) -> (Rect, bool) {
+fn card(ui: &mut Ui, cx: &Cx, size: Vec2, l: &Level, line: &[Vec2], id: usize, set: &Setup, name: String, fine: bool) -> (Rect, bool) {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, name.clone()));
     let on = ui.ctx().animate_bool(resp.id, resp.hovered() || resp.has_focus());
@@ -302,7 +423,7 @@ fn card(ui: &mut Ui, cx: &Cx, size: Vec2, l: &Level, line: &[Vec2], id: usize, l
     let font = bold(if l.name.chars().count() > 18 { 12.0 } else { 15.0 });
     paint.text(pos2(r.center().x, r.top() + 120.0), Align2::CENTER_CENTER, &l.name, font, p.text);
     paint.text(pos2(r.center().x, r.top() + 138.0), Align2::CENTER_CENTER, BIOMES[l.biome], FontId::proportional(12.0), p.dim);
-    let get = |what: &str| cx.stats.get(&key(id, laps, what));
+    let get = |what: &str| cx.stats.get(&key(id, set, what));
     let best = match (get("time"), get("place")) {
         _ if !fine => "Not ready yet".into(),
         (0, _) => "Not driven yet".into(),
@@ -322,6 +443,11 @@ pub fn setup(cx: &Cx) -> Setup {
         bots: get("race-bots", first.bots as u32).min(BOTS as u32) as usize,
         drift: get("race-drifting", 1) == 1,
         things: get("race-things", 0) == 1,
+        pads: get("race-pads", 1) == 1,
+        rain: get("race-rain", 0) == 1,
+        back: get("race-back", 0) == 1,
+        car: (get("race-car", 0) as usize).min(MAKES.len() - 1),
+        paint: (get("race-paint", 0) as usize).min(CHOICE.len() - 1),
     }
 }
 fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
@@ -348,13 +474,61 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
                 ui.add(bots);
             });
         }
-        ui.horizontal(|ui| {
+        let first = |ui: &mut Ui, s: &mut Setup| {
             ui.checkbox(&mut s.drift, "Drift").on_hover_text("Slide through curves for a boost");
             ui.checkbox(&mut s.things, "Obstacles").on_hover_text("Cones, barrels, crates, tyres and boulders on the road");
-        });
+            ui.checkbox(&mut s.pads, "Boosts").on_hover_text("Blue strips on the road that give a boost");
+        };
+        let mut ghosts = cx.stats.get("race-noghost") == 0;
+        let second = |ui: &mut Ui, s: &mut Setup, ghosts: &mut bool| {
+            ui.checkbox(&mut s.rain, "Rain").on_hover_text("The road is slippery. In the snow biome it snows");
+            ui.checkbox(&mut s.back, "Backwards").on_hover_text("Drive the tracks the other way round");
+            ui.checkbox(ghosts, "Ghost").on_hover_text("Your best run on this track drives along");
+        };
+        if small {
+            ui.horizontal(|ui| first(ui, &mut s));
+            ui.horizontal(|ui| second(ui, &mut s, &mut ghosts));
+        } else {
+            ui.horizontal(|ui| {
+                first(ui, &mut s);
+                second(ui, &mut s, &mut ghosts);
+            });
+        }
+        cx.stats.set("race-noghost", !ghosts as u32);
+        let car = |ui: &mut Ui, s: &mut Setup| {
+            ui.label("Your car");
+            egui::ComboBox::from_id_salt("car").selected_text(MAKES[s.car].name).width(120.0).show_ui(ui, |ui| {
+                for (i, m) in MAKES.iter().enumerate() {
+                    ui.selectable_value(&mut s.car, i, m.name).on_hover_text(m.about);
+                }
+            });
+        };
+        let paints = |ui: &mut Ui, s: &mut Setup| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (i, c) in CHOICE.iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, s.paint == i, format!("Colour {}", i + 1)));
+                let edge = if s.paint == i { Stroke::new(2.5, cx.p.text) } else { Stroke::new(1.0, cx.p.line) };
+                ui.painter().circle(r.center(), if s.paint == i { 12.0 } else { 10.0 }, super::hill_view::color(*c, 1.0), edge);
+                if resp.clicked() {
+                    s.paint = i;
+                }
+            }
+        };
+        if small {
+            ui.horizontal(|ui| car(ui, &mut s));
+            ui.label(egui::RichText::new(MAKES[s.car].about).size(12.0).color(cx.p.dim));
+            ui.horizontal(|ui| paints(ui, &mut s));
+        } else {
+            ui.horizontal(|ui| {
+                car(ui, &mut s);
+                ui.label(egui::RichText::new(MAKES[s.car].about).size(12.0).color(cx.p.dim));
+                paints(ui, &mut s);
+            });
+        }
     });
     if s != old {
-        for (k, v) in [("race-hard", s.hard as u32), ("race-laps", s.laps), ("race-bots", s.bots as u32), ("race-drifting", s.drift as u32), ("race-things", s.things as u32)] {
+        for (k, v) in [("race-hard", s.hard as u32), ("race-laps", s.laps), ("race-bots", s.bots as u32), ("race-drifting", s.drift as u32), ("race-things", s.things as u32), ("race-pads", s.pads as u32), ("race-rain", s.rain as u32), ("race-back", s.back as u32), ("race-car", s.car as u32), ("race-paint", s.paint as u32)] {
             cx.stats.set(k, v + 1);
         }
     }
@@ -362,6 +536,28 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
 pub fn ground(biome: usize) -> Color32 {
     let c = LOOKS[biome].own[1];
     if biome == 5 { theme::RACE_LAVA } else { super::hill_view::color(c.map(|v| (v * if biome == 8 { 2.2 } else { 1.0 }).min(1.0)), 1.0) }
+}
+
+/// Rain or snow before the picture. With more speed it comes from ahead.
+fn weather(paint: &Painter, r: Rect, snow: bool, time: f32, speed: f32) {
+    use super::hill_art::hash;
+    paint.rect_filled(r, 0.0, if snow { Color32::from_rgba_unmultiplied(190, 205, 220, 26) } else { Color32::from_rgba_unmultiplied(20, 30, 45, 70) });
+    let mid = pos2(r.center().x, r.top() + r.height() * 0.4);
+    let fast = (speed / 40.0).clamp(0.0, 1.2);
+    for i in 0..(r.area() / 3400.0).clamp(60.0, 260.0) as i32 {
+        let h = |k: i32| hash(i, k, 901);
+        let (near, t) = (0.4 + h(2) * 0.6, time * if snow { 0.22 } else { 1.5 } * (0.7 + h(3) * 0.6) + h(1));
+        let drift = if snow { (time * 1.3 + h(4) * 6.0).sin() * 0.02 } else { 0.0 };
+        let x = (hash(i, t.floor() as i32, 902) + drift).rem_euclid(1.0);
+        let at = pos2(r.left() + x * r.width(), r.top() + t.fract() * r.height());
+        let out = (at - mid) / r.width() * fast;
+        if snow {
+            paint.circle_filled(at + out * 40.0 * t.fract(), 1.0 + near * 1.8, Color32::from_white_alpha((90.0 + near * 110.0) as u8));
+        } else {
+            let way = vec2(out.x * 60.0, 20.0 + near * 22.0);
+            paint.line_segment([at, at + way], Stroke::new(0.6 + near * 0.7, Color32::from_rgba_unmultiplied(200, 215, 235, (50.0 + near * 60.0) as u8)));
+        }
+    }
 }
 
 /// The buttons on the screen: left, right, drift and brake.
@@ -402,11 +598,12 @@ impl Play for RaceGame {
             let back = if self.maker.is_some() { ("Edit", "Back to the map") } else { ("Tracks", "Choose another track") };
             if ui.button(back.0).on_hover_text(back.1).clicked() {
                 self.race = None;
+                self.cup = None;
                 self.on = false;
                 return;
             }
             if over {
-                if level < LEVELS.len() && ui.button("Next track").clicked() {
+                if self.cup.is_none() && level < LEVELS.len() && ui.button("Next track").clicked() {
                     let next = (level + 1) % LEVELS.len();
                     self.start(next, LEVELS[next].clone(), set);
                 }
@@ -432,10 +629,17 @@ impl Play for RaceGame {
         let (level, set, over, name) = (race.level, race.setup, race.over(), race.map.name.to_string());
         let line = match (race.place, self.on) {
             (Some(p), _) => format!("{} in {}, best lap {}", if set.bots > 0 { place(p) } else { "Finished".into() }, clock((race.cars[0].end.unwrap_or(0.0) * 100.0) as u32), clock((race.best.unwrap_or(0.0) * 100.0) as u32)),
-            (_, true) => name.clone(),
+            (_, true) => match &self.cup {
+                Some(c) => format!("{}, race {} of 4: {name}", CUPS[c.which], c.stage + 1),
+                None => name.clone(),
+            },
             _ => "Paused. A key or a touch goes on".into(),
         };
-        let again = status(ui, cx, &line, over.then_some("Race again"));
+        let again = status(ui, cx, &line, over.then_some(match &self.cup {
+            Some(c) if c.stage < 4 => "Next race",
+            Some(_) => "Cup again",
+            None => "Race again",
+        }));
 
         let area = ui.available_rect_before_wrap();
         let wide = area.width().min(area.height() * 1.9);
@@ -446,8 +650,12 @@ impl Play for RaceGame {
         let pressed = direction(ui);
         let (space, pause) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Space), i.consume_key(Modifiers::NONE, Key::P)));
         if again || (over && space) {
-            let map = race.map.clone();
-            self.start(level, map, set);
+            let map = race.plain.clone();
+            if self.cup.is_some() {
+                self.go_on(set);
+            } else {
+                self.start(level, map, set);
+            }
             ui.ctx().request_repaint();
             return;
         }
@@ -500,7 +708,12 @@ impl Play for RaceGame {
         let view = self.view.get_or_insert_with(|| View::new(ui.ctx()));
         let eye = View::eye(race, r, self.yaw, shake);
         let paint = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-        view.show(&paint, r, &eye, race, &self.skids, &self.puffs);
+        let run = cx.ghosts.get(&key(level, &set, "time")).filter(|_| cx.stats.get("race-noghost") == 0 && !over);
+        let ghost = run.and_then(|g| ghost(g, race.time));
+        view.show(&paint, r, &eye, race, ghost.as_ref(), &self.skids, &self.puffs);
+        if set.rain {
+            weather(&paint, r, race.map.biome == 3, if cx.moving { race.time + COUNT + 1.0 } else { 1.0 }, race.cars[0].speed());
+        }
         self.signs(&paint, r, race, cx);
         if !race.over() && (self.touch || r.width() < 520.0) {
             for (i, (at, b)) in pads.0.iter().enumerate().filter(|(i, _)| *i != 2 || set.drift) {
@@ -543,7 +756,7 @@ impl RaceGame {
         let spot = |p: Pos2| mid + (p - box_.center()) * k;
         paint.add(Shape::closed_line(all.iter().step_by(4).map(|p| spot(*p)).collect(), Stroke::new(3.0, Color32::from_white_alpha(200))));
         for (i, q) in race.cars.iter().enumerate().rev() {
-            let own = super::hill_view::color(car_paint(i), 1.0);
+            let own = super::hill_view::color(paint_of(race, i), 1.0);
             let size = if i == 0 { 5.0 } else if race.cars.len() > 20 { 2.4 } else { 3.5 };
             paint.circle(spot(pos2(q.at[0], -q.at[1])), size, own, Stroke::new(if i > 0 && size < 3.0 { 0.0 } else { 1.0 }, Color32::WHITE));
         }
@@ -565,7 +778,7 @@ impl RaceGame {
             text(paint, pos2(r.center().x, r.top() + r.height() * 0.34), w, bold((r.width() / 11.0).clamp(28.0, 54.0)), ((1.1 - age) * 4.0).clamp(0.0, 1.0));
         }
         if race.time < 0.5 && race.time > -COUNT - 1.0 {
-            let mut lines = if self.touch || small { ["The gas is always on.", "Hold Drift in a curve, then let go for a boost."] } else { ["Up: gas. Left and right: steer. Down: brake.", "Hold Space in a curve to drift, then let go for a boost."] };
+            let mut lines = if self.touch || small { ["The gas is always on.", "Hold Drift in a curve, then let go."] } else { ["Up: gas. Left and right: steer. Down: brake.", "Hold Space in a curve to drift, then let go for a boost."] };
             if !race.setup.drift {
                 lines[1] = "";
             }
@@ -576,11 +789,65 @@ impl RaceGame {
         }
         if let Some(p) = race.place {
             paint.rect_filled(r, 0.0, Color32::from_black_alpha(80));
-            text(paint, pos2(r.center().x, r.top() + r.height() * 0.3), &if race.setup.bots > 0 { format!("{} place", place(p)) } else { "Finished".into() }, bold((r.width() / 10.0).clamp(32.0, 60.0)), 1.0);
-            let record = cx.stats.get(&key(race.level, race.setup.laps, "time")) == (c.end.unwrap_or(0.0) * 100.0) as u32;
-            if record {
-                text(paint, pos2(r.center().x, r.top() + r.height() * 0.3 + 48.0), "Your best time on this track", bold(17.0), 1.0);
+            let top = r.top() + r.height() * 0.17;
+            let won = match &self.cup {
+                Some(c) if c.stage >= 4 => Some(1 + c.points[1..].iter().filter(|n| **n > c.points[0]).count()),
+                _ => None,
+            };
+            let title = match won {
+                Some(n) => format!("{}: {}", CUPS[self.cup.as_ref().map_or(0, |c| c.which)], place(n)),
+                None if race.setup.bots > 0 => format!("{} place", place(p)),
+                None => "Finished".into(),
+            };
+            let size = (r.width() / if won.is_some() { 14.0 } else { 10.0 }).clamp(24.0, 52.0);
+            text(paint, pos2(r.center().x, top), &title, bold(size), 1.0);
+            let top = top + size * 0.5;
+            if cx.stats.get(&key(race.level, &race.setup, "time")) == (c.end.unwrap_or(0.0) * 100.0) as u32 {
+                text(paint, pos2(r.center().x, top + 20.0), "Your best time on this track", bold(16.0), 1.0);
+            }
+            // The first ones, and the player in any case.
+            if race.setup.bots > 0 {
+                let order = self.cup.as_ref().map_or_else(|| race.order(), Cup::order);
+                let me = order.iter().position(|i| *i == 0).unwrap_or(0);
+                let mut rows: Vec<usize> = (0..order.len().min(8)).collect();
+                if me >= 8 {
+                    rows[7] = me;
+                }
+                let (wide, high) = ((r.width() - 24.0).min(360.0), 25.0);
+                let board = Rect::from_min_size(pos2(r.center().x - wide / 2.0, top + 40.0), vec2(wide, rows.len() as f32 * high + 12.0));
+                paint.rect_filled(board, 10.0, Color32::from_black_alpha(150));
+                for (k, n) in rows.into_iter().enumerate() {
+                    let (i, y) = (order[n], board.top() + 6.0 + (k as f32 + 0.5) * high);
+                    if i == 0 {
+                        paint.rect_filled(Rect::from_center_size(pos2(board.center().x, y), vec2(wide - 8.0, high)), 6.0, cx.p.accent.gamma_multiply(0.45));
+                    }
+                    let font = bold(14.0);
+                    paint.text(pos2(board.left() + 14.0, y), Align2::LEFT_CENTER, place(n + 1), font.clone(), Color32::WHITE);
+                    paint.circle_filled(pos2(board.left() + 66.0, y), 5.0, super::hill_view::color(paint_of(race, i), 1.0));
+                    paint.text(pos2(board.left() + 80.0, y), Align2::LEFT_CENTER, called(i), font.clone(), Color32::WHITE);
+                    let last = match (&self.cup, race.cars[i].end) {
+                        (Some(c), _) => format!("{} points", c.points[i]),
+                        (_, Some(t)) => clock((t * 100.0) as u32),
+                        _ => "still driving".into(),
+                    };
+                    paint.text(pos2(board.right() - 14.0, y), Align2::RIGHT_CENTER, last, font, Color32::WHITE);
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names_and_ghosts() {
+        let all: std::collections::BTreeSet<String> = (0..=BOTS).map(called).collect();
+        assert!(all.len() == BOTS + 1);
+        // Halfway between two places, and the short way round.
+        let run = [[0, 0, 3100, 0], [100, 40, -3100, 200]];
+        let c = ghost(&run, STEP * EVERY as f32 / 2.0).unwrap();
+        assert!((c.at[0] - 5.0).abs() < 0.01 && (c.at[1] - 2.0).abs() < 0.01 && (c.yaw - 3.1416).abs() < 0.01 && (c.up - 1.0).abs() < 0.01);
+        assert!(ghost(&run, 1.0).is_none() && ghost(&[], 0.0).is_none());
     }
 }

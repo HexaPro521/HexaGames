@@ -12,6 +12,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Key, Modifiers, Pos2, Rect, Ro
 enum Tool {
     Road,
     Ramps,
+    Boosts,
 }
 pub struct Maker {
     /// The number of the map.
@@ -73,6 +74,8 @@ impl Maker {
         if ui.button(if self.sure { "Really delete?" } else { "Delete" }).on_hover_text("Delete this map").clicked() {
             if self.sure {
                 cx.maps.retain(|m| m.id != self.id);
+                let from = format!("race-{}-", 1000 + self.id);
+                cx.ghosts.retain(|k, _| !k.starts_with(&from));
                 return Some(false);
             }
             self.sure = true;
@@ -113,10 +116,11 @@ impl Maker {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tool, Tool::Road, "Road");
             ui.selectable_value(&mut self.tool, Tool::Ramps, "Ramps");
+            ui.selectable_value(&mut self.tool, Tool::Boosts, "Boosts");
             let can = self.picked.is_some() && m.way.len() > *POINTS.start();
             let typing = ui.ctx().egui_wants_keyboard_input();
             let key = |ui: &Ui, mods: Modifiers, k: Key| !typing && ui.input_mut(|i| i.consume_key(mods, k));
-            if (ui.add_enabled(can, egui::Button::new("Delete point")).clicked() || key(ui, Modifiers::NONE, Key::Delete)) && can
+            if (ui.add_enabled(can, egui::Button::new("Remove")).on_hover_text("Remove the point").clicked() || key(ui, Modifiers::NONE, Key::Delete)) && can
                 && let Some(i) = self.picked.take()
             {
                 m.way.remove(i);
@@ -132,6 +136,7 @@ impl Maker {
         let hint = match self.tool {
             _ if trouble.is_some() => trouble.unwrap_or_default(),
             Tool::Road => "Drag the points. Tap the road to add one.",
+            Tool::Boosts => "Tap the road to set a boost strip, tap it again to take it away.",
             Tool::Ramps => "Tap the road to set a ramp, tap it again to take it away.",
         };
         ui.add_space(4.0);
@@ -192,18 +197,19 @@ impl Maker {
                     m.way.insert(after + 1, back(r, at));
                     self.picked = Some(after + 1);
                 }
-                (Tool::Ramps, _, Some(i)) => {
+                (Tool::Ramps | Tool::Boosts, _, Some(i)) => {
+                    let list = if self.tool == Tool::Ramps { &mut m.ramps } else { &mut m.boosts };
                     let all = t.long();
                     let here = i as f32 / t.at.len() as f32;
                     let apart = |r: &f32| {
                         let d = (r - here).abs();
                         d.min(1.0 - d) * all
                     };
-                    let old = m.ramps.len();
-                    m.ramps.retain(|r| apart(r) > 16.0);
-                    if m.ramps.len() == old && old < 20 {
-                        m.ramps.push(here);
-                        m.ramps.sort_by(f32::total_cmp);
+                    let old = list.len();
+                    list.retain(|r| apart(r) > 16.0);
+                    if list.len() == old && old < 20 {
+                        list.push(here);
+                        list.sort_by(f32::total_cmp);
                     }
                 }
                 _ => self.picked = None,
@@ -225,11 +231,12 @@ impl Maker {
             paint.line_segment([a - q, a + q], Stroke::new(3.0, Color32::WHITE));
             let tip = a + d * 24.0;
             paint.add(Shape::convex_polygon(vec![tip, tip - d * 10.0 + q * 0.7, tip - d * 10.0 - q * 0.7], Color32::WHITE, Stroke::NONE));
-            for ramp in t.ramps(&m.level()) {
-                let i = (ramp.s / t.gap) as usize % line.len();
+            let (ramps, pads) = (t.ramps(&m.level()), t.pads(&m.level(), &[]));
+            for (at, own) in ramps.iter().map(|r| (r, theme::RACE_LARGE)).chain(pads.iter().map(|r| (r, theme::RACE_SMALL))) {
+                let i = (at.s / t.gap) as usize % line.len();
                 let (a, d) = (line[i], vec2(t.dir[i][0], -t.dir[i][1]));
                 let q = vec2(-d.y, d.x) * 7.0;
-                paint.add(Shape::convex_polygon(vec![a - d * 6.0 - q, a - d * 6.0 + q, a + d * 8.0], theme::RACE_LARGE, Stroke::new(1.0, Color32::BLACK)));
+                paint.add(Shape::convex_polygon(vec![a - d * 6.0 - q, a - d * 6.0 + q, a + d * 8.0], own, Stroke::new(1.0, Color32::BLACK)));
             }
             if self.tool == Tool::Road {
                 for (i, w) in m.way.iter().enumerate() {
@@ -251,6 +258,8 @@ impl Maker {
                 self.kept = down;
             }
             if m.way != was.way || m.half != was.half {
+                let from = format!("race-{}-", super::race::number(&m));
+                cx.ghosts.retain(|k, _| !k.starts_with(&from));
                 // Another road has other times.
                 for what in ["time", "lap", "place"] {
                     cx.stats.forget(&format!("race-{}-", super::race::number(&m)), what);

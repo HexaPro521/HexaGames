@@ -1,7 +1,7 @@
 //! The window: the list of games, the bar above each of them, and what is saved.
 
 use crate::art::{self, Art};
-use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, hill::HillGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, quick::{LampGame, SlideGame, TubeGame}, race::RaceGame, rules_tracks::OwnMap, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
+use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, hill::HillGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, quick::{LampGame, SlideGame, TubeGame}, race::{Ghosts, RaceGame}, rules_tracks::OwnMap, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
 use crate::rng::Rng;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
 use hexa_ui::{GAMES, Palette};
@@ -29,7 +29,7 @@ pub enum Game {
 }
 pub const ALL: [(Game, &str, &str); 16] = [
     (Game::Hill, "Rolling rock", "Knock things down on the way"),
-    (Game::Race, "Drift race", "Drift, jump, make your own map"),
+    (Game::Race, "Drift race", "Drift, jump, win cups, make maps"),
     (Game::Chess, "Chess", "Against the computer or a friend"),
     (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),
@@ -134,6 +134,7 @@ pub struct Save {
     pub sliding: Option<SlideGame>,
     pub lamps: Option<LampGame>,
     pub race_maps: Vec<OwnMap>,
+    pub race_ghosts: Ghosts,
 }
 
 /// What a game gets from the window.
@@ -144,6 +145,8 @@ pub struct Cx<'a> {
     pub stats: &'a mut Stats,
     /// The tracks that the player made for the race.
     pub maps: &'a mut Vec<OwnMap>,
+    /// The best run on each track.
+    pub ghosts: &'a mut Ghosts,
     pub moving: bool,
     pub sound: bool,
     pub now: f64,
@@ -306,6 +309,7 @@ impl Games {
         save.sliding = save.sliding.filter(|s| s.tiles.whole());
         save.lamps = save.lamps.filter(|l| l.lamps.whole());
         save.race_maps.retain(OwnMap::whole);
+        save.race_ghosts.retain(|_, g| (2..=super::games::race::TAPE).contains(&g.len()));
         Games { save, page: None, snake: SnakeGame::default(), hill: HillGame::default(), race: RaceGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, narrow: false, said: None }
     }
     pub fn open(&mut self, g: Game) {
@@ -401,8 +405,8 @@ impl Games {
         let mut home = false;
         let page = self.page;
         {
-            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word, picture, mahjong, tubes, sliding, lamps, race_maps } = &mut self.save;
-            let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, maps: race_maps, moving, sound: settings.sound, now };
+            let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word, picture, mahjong, tubes, sliding, lamps, race_maps, race_ghosts } = &mut self.save;
+            let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, maps: race_maps, ghosts: race_ghosts, moving, sound: settings.sound, now };
             let mut game: Option<&mut dyn Play> = match page {
                 None => None,
                 Some(Game::Chess) => chess.as_mut().map(|g| g as _),

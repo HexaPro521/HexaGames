@@ -4,7 +4,7 @@
 
 use super::hill_art::{self as art, HAZE, fbm, hash, noise, smooth};
 use super::hill_view::{Ball, Draw, Eye, LOOKS, Looks, PLAIN, Rgb, SUN, Side, Turn, V, between, block, color, haze, inside, light, rim, side, sized, tint, wild};
-use super::rules_race::{Car, Kind, RAMP, ROOM, Race, Ramp, Thing, Track, right};
+use super::rules_race::{Car, Kind, PAD, RAMP, ROOM, Race, Ramp, Thing, Track, right};
 use super::rules_tracks::Level;
 use eframe::egui::{Color32, ColorImage, Context, Mesh, Painter, Pos2, Rect, Shape, TextureHandle, TextureOptions, TextureWrapMode, Vec2, epaint::Vertex, pos2, vec2};
 
@@ -17,6 +17,11 @@ pub fn paint(i: usize) -> Rgb {
     // All around the circle of colours, in leaps, so that neighbours differ.
     let (t, k) = ((i as f32 * 0.618).fract() * 6.0, 0.55 + (i as f32 * 0.37).fract() * 0.4);
     [0.0f32, 2.0, 4.0].map(|o| (((t + o) % 6.0 - 3.0).abs() - 1.0).clamp(0.05, 1.0) * k)
+}
+/// What the player can choose for the own car.
+pub const CHOICE: [Rgb; 8] = [PAINTS[0], PAINTS[1], PAINTS[2], PAINTS[3], PAINTS[4], PAINTS[5], [0.95, 0.38, 0.05], [0.08, 0.09, 0.11]];
+pub fn paint_of(race: &Race, i: usize) -> Rgb {
+    if i == 0 { CHOICE[race.setup.paint % CHOICE.len()] } else { paint(i) }
 }
 /// The kerb beside the road.
 const KERB: f32 = 0.8;
@@ -226,8 +231,10 @@ impl Strips {
             }
             // A strip of the road reaches a little under the next nearer one, or the ground shines through between them.
             let more = if layer == Layer::Road { 0.03 } else { 0.0 };
+            // What glows reaches over the farther one, or dark lines stay between its pieces.
+            let over = if layer == Layer::Mark && q[0].a > 0.9 { 0.04 } else { 0.0 };
             let near = self.cut(&q, |d| d - a + more);
-            let piece = self.cut(&near, |d| b - d);
+            let piece = self.cut(&near, |d| b + over - d);
             if piece.len() > 2 {
                 self.flat[j].push((layer, piece));
             }
@@ -256,6 +263,8 @@ enum Item<'a> {
     Prop(&'a Prop),
     Rail(usize, f32),
     Car(usize),
+    /// The best run so far.
+    Ghost(&'a Car),
     Puff(&'a Puff),
     Gate,
     Ramp(&'a Ramp, usize),
@@ -405,7 +414,7 @@ impl View {
         Eye::to(at, to, (r.width() * 1.3).min(r.height() * 0.98) * wide, r.center() - vec2(0.0, r.height() * 0.04) + shake)
     }
 
-    pub fn show(&mut self, paint: &Painter, r: Rect, eye: &Eye, race: &Race, skids: &[Skid], puffs: &[Puff]) {
+    pub fn show(&mut self, paint: &Painter, r: Rect, eye: &Eye, race: &Race, ghost: Option<&Car>, skids: &[Skid], puffs: &[Puff]) {
         let l = &race.map;
         let t = &race.track;
         if self.scene.is_none() {
@@ -516,7 +525,8 @@ impl View {
         }
         for (i, c) in race.cars.iter().enumerate() {
             let d = strips.deep(V(c.at[0], 0.0, c.at[1]));
-            if d < NEAR || d > SIGHT {
+            let aside = (V(c.at[0], 0.0, c.at[1]) - eye.at).dot(strips.side).abs();
+            if d < NEAR || d > SIGHT || aside > r.width() / 2.0 / eye.zoom * 1.1 * d + 6.0 {
                 continue;
             }
             // Later than the rail beside it, which would else lie over a car that scrapes along it.
@@ -534,10 +544,33 @@ impl View {
                 let (a, b) = ((u - 0.5) * 3.0 + 0.16, (v - 0.5) * 6.0 + 0.1);
                 mark(flat([c.at[0] + q[0] * a + f[0] * b, c.at[1] + q[1] * a + f[1] * b], 0.0), blob(u, v), [0.0; 3], 0.85)
             };
-            for i in 0..24 {
-                let (u, v) = ((i % 3) as f32 / 3.0, (i / 3) as f32 / 8.0);
-                let (u1, v1) = (u + 1.0 / 3.0, v + 1.0 / 8.0);
+            // The farther away, the fewer pieces.
+            let (m, n) = if d < 30.0 { (3, 8) } else if d < 90.0 { (1, 3) } else { (1, 1) };
+            for i in 0..m * n {
+                let (u, v) = ((i % m) as f32 / m as f32, (i / m) as f32 / n as f32);
+                let (u1, v1) = (u + 1.0 / m as f32, v + 1.0 / n as f32);
                 strips.lay(Layer::Mark, [at(u, v), at(u1, v), at(u1, v1), at(u, v1)]);
+            }
+        }
+        for pad in &race.pads {
+            let d = strips.deep(V(t.spot(pad.s).0[0], 0.0, t.spot(pad.s).0[1]));
+            if d < -12.0 || d > SIGHT * 0.8 {
+                continue;
+            }
+            // Three arrows that glow on a dark plate.
+            let at = |u: f32, x: f32, c: Rgb, a: f32| {
+                let (p, dir) = t.spot(pad.s + u * PAD[0]);
+                let (q, w) = (right(dir), pad.side + x * PAD[1]);
+                mark(flat([p[0] + q[0] * w, p[1] + q[1] * w], 0.0), white, c, a)
+            };
+            for k in 0..3 {
+                let (u, v) = (k as f32 / 3.0, (k + 1) as f32 / 3.0);
+                let dark = [0.04, 0.06, 0.1];
+                strips.lay(Layer::Mark, [at(u, -1.0, dark, 0.8), at(v, -1.0, dark, 0.8), at(v, 1.0, dark, 0.8), at(u, 1.0, dark, 0.8)]);
+                let glow = [0.1, 0.85, 1.0];
+                for s in [-1.0f32, 1.0] {
+                    strips.lay(Layer::Mark, [at(u + 0.19, 0.0, glow, 0.95), at(u + 0.31, 0.0, glow, 0.95), at(u + 0.15, 0.85 * s, glow, 0.95), at(u + 0.03, 0.85 * s, glow, 0.95)]);
+                }
             }
         }
         for (i, ramp) in race.ramps.iter().enumerate() {
@@ -568,6 +601,13 @@ impl View {
                 let wide = if x.kind == Kind::Boulder { 3.2 } else { 1.5 } + x.up * 0.2;
                 let at = |u: f32, v: f32| mark(flat([x.at[0] + 0.15 + (u - 0.5) * wide, x.at[1] + 0.15 + (v - 0.5) * wide], 0.0), blob(u, v), [0.0; 3], 0.7 / (1.0 + x.up * 0.4));
                 strips.lay(Layer::Mark, [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)]);
+            }
+        }
+        if let Some(c) = ghost {
+            let d = strips.deep(V(c.at[0], 0.0, c.at[1]));
+            // Right before the eye it would only be in the way.
+            if d > 4.0 && d < SIGHT {
+                items.push(((d - 5.6).max(NEAR), Item::Ghost(c)));
             }
         }
         items.extend(puffs.iter().map(|p| (strips.deep(p.at) - 0.4, Item::Puff(p))).filter(|p| p.0 > NEAR));
@@ -770,7 +810,14 @@ impl View {
                 }
                 draw.built(&s, foot(p, 0.0), turn, false, a);
             }
-            Item::Car(i) => self.car(draw, &race.cars[i], tint(paint(i), shade), l, a),
+            Item::Car(i) => {
+                // One looks through cars that come between the eye and the own one.
+                let c = &race.cars[i];
+                let far = (c.at[0] - draw_at.0).hypot(c.at[1] - draw_at.2);
+                let a = if i == 0 { a } else { a * ((far - 2.0) / 4.0).clamp(0.16, 1.0) };
+                self.car(draw, c, tint(paint_of(race, i), shade), l, a);
+            }
+            Item::Ghost(c) => self.car(draw, c, [0.25, 0.8, 1.15], l, a * 0.6),
             Item::Ramp(ramp, k) => {
                 let (u, w) = (k as f32 / 3.0, (k + 1) as f32 / 3.0);
                 let at = |u: f32, x: f32, y: f32| on_ramp(t, l, ramp, u, x, y);
@@ -855,11 +902,12 @@ impl View {
                     draw.quad([a0, b, c, d], [white; 4], [color(own, a); 4]);
                 }
             };
-            for i in 0..12 {
-                let t = (i as f32 + 0.5) / 12.0 * std::f32::consts::TAU;
+            let k = if eye.far(mid) < 45.0 { 1 } else { 3 };
+            for i in (0..12).step_by(k as usize) {
+                let t = (i as f32 + k as f32 * 0.5) / 12.0 * std::f32::consts::TAU;
                 let n = ahead * t.sin() + up * t.cos();
                 if n.dot(eye.at - (mid + n * 0.34)) > 0.0 {
-                    tri([p(i, 0.34, -0.14, 0.0), p(i + 1, 0.34, -0.14, 0.0), p(i + 1, 0.34, 0.12, 0.0), p(i, 0.34, 0.12, 0.0)], tint([0.1; 3], light(n)));
+                    tri([p(i, 0.34, -0.14, 0.0), p(i + k, 0.34, -0.14, 0.0), p(i + k, 0.34, 0.12, 0.0), p(i, 0.34, 0.12, 0.0)], tint([0.1; 3], light(n)));
                 }
             }
             if axis.dot(eye.at - mid) > 0.0 {
@@ -867,8 +915,8 @@ impl View {
                 for (r, own) in [(0.34, [0.09; 3]), (0.23, tint([0.62, 0.63, 0.66], light(axis)))] {
                     (0..6).for_each(|i| tri([m, p(i * 2, r, 0.12, 0.0), p(i * 2 + 1, r, 0.12, 0.0), p(i * 2 + 2, r, 0.12, 0.0)], own));
                 }
-                // The gaps between the spokes turn with it.
-                for i in 0..6 {
+                // The gaps between the spokes turn with it. From afar nobody sees them.
+                for i in 0..if eye.far(mid) < 45.0 { 6 } else { 0 } {
                     tri([p(i * 2, 0.06, 0.12, c.wheel), p(i * 2, 0.2, 0.12, c.wheel), p(i * 2 + 1, 0.2, 0.12, c.wheel), p(i * 2 + 1, 0.06, 0.12, c.wheel)], [0.13; 3]);
                 }
             }
@@ -951,7 +999,7 @@ mod tests {
         let (mut most, mut spent, mut n) = (0, 0.0, 0);
         for level in 0..LEVELS.len() {
             // Every other track with all that there can be.
-            let setup = if level % 2 == 0 { Setup { bots: 64, things: true, ..Setup::default() } } else { Setup::default() };
+            let setup = if level % 2 == 0 { Setup { bots: 128, things: true, ..Setup::default() } } else { Setup::default() };
             let mut race = Race::new(level, LEVELS[level].clone(), setup);
             view.leave();
             for i in 0..8 {
@@ -960,7 +1008,7 @@ mod tests {
                 let t = Instant::now();
                 let mut out = ctx.run_ui(RawInput::default(), |_| {
                     let paint = Painter::new(ctx.clone(), LayerId::background(), area);
-                    view.show(&paint, area, &eye, &race, &[], &[]);
+                    view.show(&paint, area, &eye, &race, None, &[], &[]);
                 });
                 if i > 0 {
                     (spent, n) = (spent + t.elapsed().as_secs_f64(), n + 1);

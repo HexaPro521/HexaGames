@@ -813,7 +813,7 @@ fn race_settings_and_own_maps() {
         // The settings are used, and kept.
         click(&mut h, "Drift");
         click(&mut h, "Obstacles");
-        h.state_mut().save.stats.set("race-bots", 65);
+        h.state_mut().save.stats.set("race-bots", 129);
         h.state_mut().save.stats.set("race-laps", 8);
         h.run_steps(3);
         shot(&mut h, &format!("{name}-settings"));
@@ -824,7 +824,7 @@ fn race_settings_and_own_maps() {
         assert!(h.get_by_label("Track 14: Red planet").rect().right() <= size.0);
         click(&mut h, "Track 13: Moonlight");
         let r = h.state().race.race.clone().unwrap();
-        assert!(r.cars.len() == 65 && r.setup.laps == 7 && !r.setup.drift && !r.things.is_empty());
+        assert!(r.cars.len() == 129 && r.setup.laps == 7 && !r.setup.drift && !r.things.is_empty());
         h.run_steps(3);
         shot(&mut h, &format!("{name}-many"));
         click(&mut h, "Tracks");
@@ -860,6 +860,9 @@ fn race_settings_and_own_maps() {
         click(&mut h, "Ramps");
         tap(&mut h, spot(r, (-10.3, 1.5)));
         assert!(map(&h).ramps.len() == 1, "{:?}", map(&h));
+        click(&mut h, "Boosts");
+        tap(&mut h, spot(r, (11.0, 1.0)));
+        assert!(map(&h).boosts.len() == 1 && map(&h).ramps.len() == 1, "{:?}", map(&h));
         h.state_mut().save.race_maps[0].biome = 6;
         h.state_mut().save.race_maps[0].name = "Home ring".into();
         h.run_steps(3);
@@ -903,5 +906,133 @@ fn race_settings_and_own_maps() {
         assert!(h.state().save.race_maps.len() == 1);
         click(&mut h, "Really delete?");
         assert!(h.state().save.race_maps.is_empty() && h.state().race.maker.is_none());
+    }
+}
+
+#[test]
+fn race_cups_weather_and_ghosts() {
+    use hexagames::games::rules_race::STEP;
+    for (size, name) in [((960.0, 760.0), "cup"), ((390.0, 844.0), "cup-phone")] {
+        let (mut h, out) = start_with(None, size);
+        h.state_mut().open(Game::Race);
+        h.run_steps(3);
+        click(&mut h, "Rain");
+        click(&mut h, "Backwards");
+        click(&mut h, "Colour 7");
+        shot(&mut h, &format!("{name}-settings"));
+        let race = |h: &H| h.state().race.race.clone().unwrap();
+        // To the end at once, as a good driver, and the last steps in the window.
+        let finish = |h: &mut H| {
+            let mut r = race(h);
+            let all = r.track.long() * r.setup.laps as f32;
+            while r.cars[0].done < all - 15.0 {
+                let d = r.robot(0);
+                r.step(&d);
+            }
+            r.cars[0].boost = 2.0;
+            h.state_mut().race.race = Some(r);
+            h.key_down(Key::ArrowUp);
+            h.run_steps(70);
+            h.key_up(Key::ArrowUp);
+            h.run_steps(2);
+            assert!(race(h).over(), "{:?}", race(h).cars[0]);
+        };
+        h.get_by_label("Thunder cup").scroll_to_me();
+        h.run_steps(20);
+        click(&mut h, "Thunder cup");
+        for stage in 0..4 {
+            let r = race(&h);
+            assert!(r.level == 4 + stage && r.setup.rain && r.setup.back && r.setup.paint == 6 && r.cars.len() == 6);
+            finish(&mut h);
+            let cup = h.state().race.cup.clone().unwrap();
+            // Six cars: 15, 12, 10, 9, 8 and 7 points.
+            assert!(cup.stage == stage + 1 && cup.points.iter().sum::<u32>() == 61 * (stage as u32 + 1), "{:?}", cup.points);
+            if stage == 0 {
+                shot(&mut h, &format!("{name}-first"));
+            }
+            if stage < 3 {
+                click(&mut h, "Next race");
+            }
+        }
+        shot(&mut h, &format!("{name}-end"));
+        assert!(h.state().save.stats.get("race-cup-1") > 0 && h.state().save.stats.get("race-4-back-rain-time") > 0);
+        click(&mut h, "Cup again");
+        assert!(race(&h).level == 4 && h.state().race.cup.clone().unwrap().points == vec![0; 6]);
+        click(&mut h, "Tracks");
+        assert!(h.state().race.cup.is_none());
+
+        // A run is kept, and drives along the next time.
+        h.state_mut().save.stats.set("race-laps", 2);
+        h.run_steps(2);
+        h.get_by_label("Track 4: Frozen bay").scroll_to_me();
+        h.run_steps(20);
+        click(&mut h, "Track 4: Frozen bay");
+        h.run_steps(200);
+        shot(&mut h, &format!("{name}-snow"));
+        h.key_down(Key::ArrowUp);
+        h.run_steps(40);
+        h.key_up(Key::ArrowUp);
+        let mut r = race(&h);
+        let all = r.track.long();
+        while r.cars[0].done < all - 15.0 {
+            let d = r.robot(0);
+            r.step(&d);
+        }
+        h.state_mut().race.race = Some(r);
+        h.key_down(Key::ArrowUp);
+        h.run_steps(70);
+        h.key_up(Key::ArrowUp);
+        h.run_steps(5);
+        assert!(race(&h).over());
+        shot(&mut h, &format!("{name}-list"));
+        let run = h.state().save.race_ghosts.get("race-3-1-back-rain-time").cloned().unwrap();
+        assert!(run.len() > 3, "{}", run.len());
+        h.run_steps(200);
+        let saved = out.borrow().clone();
+        let (h2, _) = start_with(Some(saved), size);
+        assert!(h2.state().save.race_ghosts.get("race-3-1-back-rain-time") == Some(&run));
+
+        // A ghost a little ahead of the player.
+        click(&mut h, "Race again");
+        let mut r = race(&h);
+        let mut long: Vec<[i16; 4]> = vec![];
+        while r.time < 20.0 {
+            let d = r.robot(0);
+            r.step(&d);
+            if r.time >= 0.0 && ((r.time / STEP).round() as usize) % 12 == 0 {
+                let c = &r.cars[0];
+                long.push([c.at[0] * 10.0, c.at[1] * 10.0, c.yaw * 1000.0, c.up * 100.0].map(|v| v as i16));
+            }
+        }
+        long.drain(..2);
+        h.state_mut().save.race_ghosts.insert("race-3-1-back-rain-time".into(), long);
+        let mut r = race(&h);
+        while r.time < 3.5 {
+            let d = r.robot(0);
+            r.step(&d);
+        }
+        h.state_mut().race.race = Some(r);
+        h.key_down(Key::ArrowUp);
+        h.run_steps(25);
+        h.key_up(Key::ArrowUp);
+        shot(&mut h, &format!("{name}-ghost"));
+    }
+}
+#[test]
+fn race_strips_and_rain() {
+    use hexagames::games::{rules_race::{Race, Setup}, rules_tracks::LEVELS};
+    let mut h = start();
+    h.state_mut().open(Game::Race);
+    for (k, level, set) in [(0, 0, Setup { paint: 5, ..Setup::default() }), (1, 12, Setup { rain: true, paint: 1, ..Setup::default() }), (2, 4, Setup { rain: true, bots: 128, paint: 7, ..Setup::default() })] {
+        h.state_mut().race.start(level, LEVELS[level].clone(), set);
+        let mut r = Race::new(level, LEVELS[level].clone(), set);
+        let pad = r.pads[0].s;
+        while r.cars[0].done < pad - 14.0 {
+            let d = r.robot(0);
+            r.step(&d);
+        }
+        h.state_mut().race.race = Some(r);
+        h.run_steps(8);
+        shot(&mut h, &format!("strip-{k}"));
     }
 }

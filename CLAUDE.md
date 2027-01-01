@@ -11,6 +11,7 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
   computes its textures and the sky. No shaders, so it looks the same with wgpu and glow.
 - Drift race: `games/race.rs` plays it, `race_view.rs` draws it with the tools of `hill_view.rs`. Its tracks are `LEVELS` in `rules_tracks.rs`:
   new ones go to the end, because best times are kept under their numbers. Own maps are `OwnMap` there, made in `race_make.rs` and saved in `Save::race_maps`.
+  `race::key` names what is kept about a track; the best runs are in `Save::race_ghosts`.
 - `theme.rs`: colours of boards and cards. `web.rs` with `web/bridge.js`: the browser.
 
 ## Checks

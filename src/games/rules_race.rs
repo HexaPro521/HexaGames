@@ -1,10 +1,10 @@
-//! The rules of the race: up to 65 cars, drifting that charges a boost, ramps to jump from and things to knock over.
+//! The rules of the race: up to 129 cars, drifting that charges a boost, ramps to jump from and things to knock over.
 
 use super::hill_art::hash;
 use super::rules_tracks::{LEVELS, Level};
 
 pub const STEP: f32 = 1.0 / 60.0;
-pub const BOTS: usize = 64;
+pub const BOTS: usize = 128;
 pub const LAPS: u32 = 20;
 /// Beside the road there is this much room before the rail.
 pub const ROOM: f32 = 7.0;
@@ -25,12 +25,40 @@ pub struct Setup {
     pub drift: bool,
     /// Cones, barrels and boulders on the road.
     pub things: bool,
+    /// Strips on the road that give a boost.
+    pub pads: bool,
+    pub rain: bool,
+    /// The other way round.
+    pub back: bool,
+    /// Which of `MAKES`, and its colour.
+    pub car: usize,
+    pub paint: usize,
 }
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { hard: 1, laps: 3, bots: 5, drift: true, things: false }
+        Setup { hard: 1, laps: 3, bots: 5, drift: true, things: false, pads: true, rain: false, back: false, car: 0, paint: 0 }
     }
 }
+/// What a kind of car does better or worse than the first one.
+pub struct Make {
+    pub name: &'static str,
+    pub about: &'static str,
+    top: f32,
+    push: f32,
+    grip: f32,
+    /// How fast a drift charges its boost.
+    charge: f32,
+    /// How fast it goes beside the road.
+    off: f32,
+}
+pub const MAKES: [Make; 4] = [
+    Make { name: "All-rounder", about: "Good at everything", top: 1.0, push: 1.0, grip: 1.0, charge: 1.0, off: 16.0 },
+    Make { name: "Sprinter", about: "The fastest, but slow to start and it slides", top: 1.06, push: 0.88, grip: 0.92, charge: 1.0, off: 14.0 },
+    Make { name: "Drifter", about: "Its drifts earn a boost sooner", top: 0.98, push: 1.05, grip: 0.98, charge: 1.45, off: 16.0 },
+    Make { name: "Rally car", about: "Holds the road well, and grass hardly slows it", top: 0.97, push: 1.1, grip: 1.12, charge: 0.95, off: 29.0 },
+];
+/// What the first places of a race are worth in a cup.
+pub const POINTS: [u32; 12] = [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 
 /// A ramp on the road: where it begins, and how far to the right its middle is.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +68,8 @@ pub struct Ramp {
 }
 /// How long and high a ramp is, and half of its width.
 pub const RAMP: [f32; 3] = [9.0, 1.9, 2.7];
+/// How long a boost strip is, and half of its width.
+pub const PAD: [f32; 2] = [6.0, 1.9];
 /// How high the ramps are at a place, and the ramp there.
 fn floor(ramps: &[Ramp], all: f32, s: f32, side: f32) -> (f32, Option<Ramp>) {
     ramps.iter().map(|r| (r, (s - r.s).rem_euclid(all))).find(|(r, on)| *on < RAMP[0] && (side - r.side).abs() < RAMP[2]).map_or((0.0, None), |(r, on)| (on / RAMP[0] * RAMP[1], Some(*r)))
@@ -173,6 +203,26 @@ impl Track {
         out.sort();
         out.iter().enumerate().map(|(k, i)| Ramp { s: *i as f32 * self.gap, side: side(k) }).collect()
     }
+    /// Boost strips, away from the ramps: where the road is straight, on the other side than the ramp before.
+    pub fn pads(&self, l: &Level, ramps: &[Ramp]) -> Vec<Ramp> {
+        let (n, all) = (self.at.len(), self.long());
+        let side = |i: usize| [0.4, -0.4][i % 2] * l.half;
+        if let Some(own) = &l.pads {
+            return own.iter().enumerate().map(|(i, r)| Ramp { s: r * all, side: side(i) }).collect();
+        }
+        let free = |i: usize| ramps.iter().all(|r| !(0.0..130.0).contains(&(i as f32 * self.gap - r.s + 35.0).rem_euclid(all)));
+        let turns = |i: usize| (0..24).map(|k| self.bend[(i + k) % n].abs()).fold(0.0, f32::max);
+        let mut best: Vec<(f32, usize)> = ((60.0 / self.gap) as usize..n - (30.0 / self.gap) as usize).filter(|i| free(*i)).map(|i| (turns(i), i)).collect();
+        best.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out: Vec<usize> = vec![];
+        for (_, i) in best {
+            if out.len() < 4 && out.iter().all(|o| o.abs_diff(i) as f32 * self.gap > 140.0) {
+                out.push(i);
+            }
+        }
+        out.sort();
+        out.iter().enumerate().map(|(k, i)| Ramp { s: *i as f32 * self.gap, side: side(k) }).collect()
+    }
     /// The nearest point of the road close to `hint`, how far along it is, and how far to its right.
     pub fn near(&self, p: At, hint: usize) -> (usize, f32, f32) {
         let n = self.at.len();
@@ -218,6 +268,8 @@ pub struct Car {
     pub up: f32,
     rise: f32,
     pub air: Option<f32>,
+    /// Which of `MAKES` it is.
+    pub make: usize,
 }
 impl Car {
     pub fn front(&self) -> At {
@@ -257,6 +309,8 @@ impl Car {
             return hit;
         }
         let off = self.side.abs() > l.half + 0.6;
+        let m = &MAKES[self.make];
+        let grip = l.grip * m.grip;
         let (f, r) = (self.front(), right(self.front()));
         let (mut ahead, mut across) = (dot(self.go, f), dot(self.go, r));
         let slip = self.slip();
@@ -272,27 +326,27 @@ impl Car {
         }
         let turn = if self.drift != 0.0 {
             // Steering opens and closes the curve, but it always goes on.
-            self.held += STEP * if off { 0.0 } else { 1.0 };
+            self.held += STEP * if off { 0.0 } else { m.charge };
             self.drift * (1.0 + 0.72 * self.steer * self.drift)
         } else {
-            let hold = 0.55 + 0.45 * l.grip;
+            let hold = 0.55 + 0.45 * grip;
             self.steer * 1.85 * (ahead / 9.0).clamp(-1.0, 1.0) * (1.0 - 0.3 * (ahead / TOP).clamp(0.0, 1.0)) * hold
         };
         self.yaw = wrap(self.yaw + turn * STEP);
 
         self.boost = (self.boost - STEP).max(0.0);
         let push = if self.boost > 0.0 { 1.0 } else { 0.0 };
-        let top = if off { 16.0 } else { TOP * best * if self.drift != 0.0 { 0.9 } else { 1.0 } } + push * 11.0;
+        let top = if off { m.off } else { TOP * best * m.top * if self.drift != 0.0 { 0.9 } else { 1.0 } } + push * 11.0;
         if d.gas {
-            ahead += (15.0 + push * 22.0) * (1.0 - ahead / top).clamp(-1.0, 1.0) * STEP;
+            ahead += (15.0 * m.push + push * 22.0) * (1.0 - ahead / top).clamp(-1.0, 1.0) * STEP;
         } else {
             ahead -= ahead * 0.35 * STEP;
         }
         if d.brake {
             ahead = if ahead > 0.5 { (ahead - 26.0 * STEP).max(0.0) } else { (ahead - 9.0 * STEP).max(-7.0) };
         }
-        if off && ahead > 16.0 {
-            ahead -= (ahead - 16.0) * 1.6 * STEP;
+        if off && ahead > m.off {
+            ahead -= (ahead - m.off) * 1.6 * STEP;
         }
         if self.drift != 0.0 {
             // The car points into the curve, and slides along a wider one. Steering decides how far.
@@ -303,7 +357,7 @@ impl Car {
             self.go = [way.sin() * speed, way.cos() * speed];
         } else {
             // What slides to the side is soon held by the tyres again.
-            let hold = 8.5 * l.grip * if off { 0.7 } else { 1.0 };
+            let hold = 8.5 * grip * if off { 0.7 } else { 1.0 };
             let less = across * (1.0 - (-hold * STEP).exp());
             across -= less;
             if d.gas {
@@ -377,6 +431,8 @@ pub enum Event {
     /// Off a ramp, and back on the road after so many seconds.
     Jump,
     Land(f32),
+    /// Over a boost strip.
+    Pad,
     /// Something on the road was knocked over.
     Knock(Kind),
     Lap(u32),
@@ -388,8 +444,11 @@ pub struct Race {
     /// The number of the track: one of `LEVELS`, or an own one.
     pub level: usize,
     pub map: Level,
+    /// The same before rain and turning round.
+    pub plain: Level,
     pub track: Track,
     pub ramps: Vec<Ramp>,
+    pub pads: Vec<Ramp>,
     pub things: Vec<Thing>,
     /// The first one is the player's.
     pub cars: Vec<Car>,
@@ -406,13 +465,13 @@ pub struct Race {
 }
 
 /// Things on the road: always the same ones on a track, always with room to pass. None where the cars start or jump.
-fn things(t: &Track, l: &Level, ramps: &[Ramp], start: f32) -> Vec<Thing> {
+fn things(t: &Track, l: &Level, ramps: &[Ramp], pads: &[Ramp], start: f32) -> Vec<Thing> {
     let (all, mut out, mut s, mut k) = (t.long(), vec![], 50.0, 0);
     let seed = (all * 10.0) as i32;
     while s < all - start {
         k += 1;
         let roll = |j: i32| hash(seed + k, j, 77);
-        let clear = ramps.iter().all(|r| !(0.0..120.0).contains(&(s - r.s + 30.0).rem_euclid(all)));
+        let clear = ramps.iter().all(|r| !(0.0..120.0).contains(&(s - r.s + 30.0).rem_euclid(all))) && pads.iter().all(|r| !(0.0..40.0).contains(&(s - r.s + 20.0).rem_euclid(all)));
         if clear {
             let side = (roll(1) * 2.0 - 1.0) * (l.half - 1.8);
             let (kind, many, gap) = match (roll(2) * 6.0) as i32 {
@@ -437,13 +496,19 @@ fn things(t: &Track, l: &Level, ramps: &[Ramp], start: f32) -> Vec<Thing> {
 
 impl Race {
     pub fn new(level: usize, map: Level, setup: Setup) -> Race {
+        let plain = map.clone();
+        let mut map = if setup.back { map.back() } else { map };
+        if setup.rain {
+            map.grip = (map.grip * 0.8).max(0.52);
+        }
         let track = Track::new(&map);
-        let setup = Setup { hard: setup.hard.min(2), laps: setup.laps.clamp(1, LAPS), bots: setup.bots.min(BOTS), ..setup };
+        let setup = Setup { car: setup.car.min(MAKES.len() - 1), hard: setup.hard.min(2), laps: setup.laps.clamp(1, LAPS), bots: setup.bots.min(BOTS), ..setup };
         let count = setup.bots + 1;
         // Two side by side, or three when there are many.
         let wide = if count > 12 { 3 } else { 2 };
         let all = track.long();
         let ramps = track.ramps(&map);
+        let pads = if setup.pads { track.pads(&map, &ramps) } else { vec![] };
         // On a short track they stand closer, so that they do not reach around it.
         let apart = if wide == 2 { 6.5f32 } else { 2.4 }.min(all * 0.45 / count as f32);
         let cars = (0..count)
@@ -456,11 +521,11 @@ impl Race {
                 let r = right(d);
                 let at = [p[0] + r[0] * side, p[1] + r[1] * side];
                 let next = (s.rem_euclid(all) / track.gap) as usize % track.at.len();
-                Car { at, yaw: d[0].atan2(d[1]), next, done: s, side, up: floor(&ramps, all, s, side).0, ..Car::default() }
+                Car { at, yaw: d[0].atan2(d[1]), next, done: s, side, up: floor(&ramps, all, s, side).0, make: if i == 0 { setup.car } else { 0 }, ..Car::default() }
             })
             .collect();
-        let things = if setup.things { things(&track, &map, &ramps, 20.0 + count as f32 * apart) } else { vec![] };
-        Race { level, map, track, ramps, things, cars, setup, time: -COUNT, points: 0.0, lap: 1, began: 0.0, best: None, place: None }
+        let things = if setup.things { things(&track, &map, &ramps, &pads, 20.0 + count as f32 * apart) } else { vec![] };
+        Race { level, map, plain, track, ramps, pads, things, cars, setup, time: -COUNT, points: 0.0, lap: 1, began: 0.0, best: None, place: None }
     }
     /// One of the tracks that come with the game, as the race is at first.
     pub fn quick(level: usize, hard: usize) -> Race {
@@ -473,6 +538,14 @@ impl Race {
     pub fn rank(&self, i: usize) -> usize {
         let key = |c: &Car| c.end.map_or(c.done, |t| 1e6 - t);
         1 + self.cars.iter().enumerate().filter(|(k, c)| *k != i && key(c) > key(&self.cars[i])).count()
+    }
+
+    /// All cars from the first to the last.
+    pub fn order(&self) -> Vec<usize> {
+        let key = |c: &Car| c.end.map_or(c.done, |t| 1e6 - t);
+        let mut all: Vec<usize> = (0..self.cars.len()).collect();
+        all.sort_by(|a, b| key(&self.cars[*b]).total_cmp(&key(&self.cars[*a])));
+        all
     }
 
     /// What a robot does with a car.
@@ -607,6 +680,14 @@ impl Race {
             let landed = air.filter(|a| c.air.is_none() && *a > 0.3);
             if landed.is_some() {
                 c.boost = c.boost.max(0.6);
+            }
+            let c = &mut self.cars[i];
+            let pad = c.air.is_none() && self.pads.iter().any(|p| (c.side - p.side).abs() < PAD[1] + 0.5 && (c.done - p.s).rem_euclid(self.track.long()) < PAD[0]);
+            if pad {
+                if mine && c.boost < 0.85 {
+                    said.push(Event::Pad);
+                }
+                c.boost = c.boost.max(1.0);
             }
             if mine {
                 let c = &self.cars[0];
@@ -760,25 +841,58 @@ mod tests {
     }
     #[test]
     fn many_robots_and_things() {
-        for (i, bots, laps) in [(0, 64, 2), (7, 64, 1), (12, 30, 1), (3, 5, 1), (9, 12, 1)] {
+        for (i, bots, laps) in [(0, 128, 2), (7, 128, 1), (12, 30, 1), (3, 5, 1), (9, 12, 1)] {
             let mut r = Race::new(i, LEVELS[i].clone(), Setup { bots, laps, things: true, hard: 2, ..Setup::default() });
             assert!(r.cars.len() == bots + 1 && r.things.len() > 10);
             let t = std::time::Instant::now();
             let (mut n, mut knocks) = (0, 0);
-            while !r.over() && r.time < 300.0 {
+            while !r.over() && r.time < 400.0 {
                 let d = r.robot(0);
                 knocks += r.step(&d).iter().filter(|e| matches!(e, Event::Knock(_))).count();
                 n += 1;
             }
             let ms = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
             assert!(r.over(), "{i}: {:?}", r.cars[0]);
-            while r.cars.iter().any(|c| c.end.is_none()) && r.time < 400.0 {
+            while r.cars.iter().any(|c| c.end.is_none()) && r.time < 600.0 {
                 r.step(&Drive::default());
             }
             let left = r.cars.iter().filter(|c| c.end.is_none()).count();
             println!("{}: {bots} robots, {} of {} things hit, {knocks} by the first, place {:?}, {left} never came, {ms:.3} ms for a step", r.map.name, r.things.iter().filter(|x| x.hit).count(), r.things.len(), r.place);
             assert!(left == 0);
         }
+    }
+    #[test]
+    fn back_in_the_rain_with_every_car() {
+        for (i, l) in LEVELS.iter().enumerate() {
+            let mut times = vec![];
+            for (car, back, rain) in [(0, false, false), (1, false, false), (2, false, false), (3, false, false), (i % 4, true, true)] {
+                let mut r = Race::new(i, l.clone(), Setup { car, back, rain, laps: 1, ..Setup::default() });
+                let (mut pads, t) = (0, r.pads.len());
+                while !r.over() && r.time < 200.0 {
+                    let d = r.robot(0);
+                    pads += r.step(&d).iter().filter(|e| **e == Event::Pad).count();
+                }
+                assert!(r.over() && (2..5).contains(&t) && r.plain.grip == l.grip, "{} {car} {back} {t}", l.name);
+                assert!(r.order()[r.place.unwrap() - 1] == 0);
+                times.push(((r.time * 10.0).round() / 10.0, pads));
+            }
+            println!("{:13} seconds and strips of each car, then back in the rain: {times:?}", l.name);
+        }
+        // Turned round twice it is the same again.
+        let l = LEVELS[3].back().back();
+        assert!(l.way == LEVELS[3].way);
+    }
+    #[test]
+    fn a_strip_gives_a_boost() {
+        let mut r = Race::new(0, LEVELS[0].clone(), Setup { bots: 0, ..Setup::default() });
+        let pad = r.pads[0];
+        let s = pad.s - 12.0;
+        let (p, d) = r.track.spot(s);
+        let q = right(d);
+        r.cars[0] = Car { at: [p[0] + q[0] * pad.side, p[1] + q[1] * pad.side], go: [d[0] * 30.0, d[1] * 30.0], yaw: d[0].atan2(d[1]), done: s, side: pad.side, next: (s / r.track.gap) as usize, ..Car::default() };
+        r.time = 1.0;
+        let said: Vec<_> = (0..70).flat_map(|_| r.step(&Drive { gas: true, ..Drive::default() })).collect();
+        assert!(said.iter().filter(|e| **e == Event::Pad).count() == 1 && r.cars[0].speed() > 38.0, "{said:?} {}", r.cars[0].speed());
     }
     #[test]
     fn without_drift_and_alone() {
@@ -809,13 +923,13 @@ mod tests {
             assert!(l.biome < BIOMES.len() && m.trouble(&Track::new(l)).1.is_none(), "{}", l.name);
         }
         // A whole race, with a ramp and things, on a short one.
-        let m = OwnMap { ramps: vec![0.1], biome: 9, ..m };
-        let mut r = Race::new(1001, m.level(), Setup { bots: 64, laps: 1, things: true, ..Setup::default() });
-        while !r.over() && r.time < 200.0 {
+        let m = OwnMap { ramps: vec![0.1], boosts: vec![0.4], biome: 9, ..m };
+        let mut r = Race::new(1001, m.level(), Setup { bots: 128, laps: 1, things: true, ..Setup::default() });
+        while !r.over() && r.time < 300.0 {
             let d = r.robot(0);
             r.step(&d);
         }
-        assert!(r.over() && r.ramps.len() == 1);
+        assert!(r.over() && r.ramps.len() == 1 && r.pads.len() == 1);
     }
     #[test]
     fn a_drift_slides_and_gives_a_boost() {
