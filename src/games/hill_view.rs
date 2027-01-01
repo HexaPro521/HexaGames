@@ -2,7 +2,7 @@
 //! so that it needs nothing special from the graphics card and looks the same everywhere.
 
 use super::hill_art::{self as art, HAZE, Place, fbm, hash, noise, smooth};
-use super::rules_hill::{Hill, KINDS, WIDE, height};
+use super::rules_hill::{Form, Hill, KINDS, Piece, WIDE, biome, height};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, TextureHandle, Vec2, epaint::Vertex, pos2, vec2};
 use std::ops::{Add, Mul, Sub};
 
@@ -63,13 +63,47 @@ pub fn bend(at: f32) -> f32 {
 }
 /// The ground also beside the way, where it rises and gets bumpy.
 fn ground(x: f32, at: f32) -> f32 {
-    let out = (x.abs() - WIDE - 0.8).max(0.0);
+    let out = (x.abs() - WIDE - 1.2).max(0.0);
     if out == 0.0 {
-        return height(at);
+        return height(x, at);
     }
     let bumps = fbm(x / 19.0 + 40.0, at / 19.0, 0, 3, 11) - 0.35;
-    height(at) + bumps * (out / 7.0).min(1.0) * (4.0 + out * 0.16) + out * 0.05
+    height(x, at) + bumps * (out / 7.0).min(1.0) * (4.0 + out * 0.16) + out * 0.05
 }
+/// What a biome looks like: its ground, what is worn into that, its grass, its dust, and the colour of its light.
+struct Looks {
+    base: [Place; 2],
+    /// Two colours that take turns.
+    own: [Rgb; 2],
+    path: f32,
+    dirt: Rgb,
+    tufts: f32,
+    grass: Rgb,
+    dust: Rgb,
+    sky: Rgb,
+}
+const GREEN: [Place; 2] = [art::GRASS, art::GRASS_FAR];
+const LOOKS: [Looks; 6] = [
+    Looks { base: GREEN, own: [[0.44, 0.52, 0.19], [0.70, 0.62, 0.29]], path: 1.0, dirt: [0.74, 0.6, 0.44], tufts: 1.0, grass: [0.77, 0.84, 0.51], dust: [0.8, 0.72, 0.6], sky: [1.0, 1.0, 1.0] },
+    Looks { base: GREEN, own: [[0.66, 0.42, 0.16], [0.80, 0.60, 0.24]], path: 0.8, dirt: [0.62, 0.45, 0.32], tufts: 0.6, grass: [1.0, 0.76, 0.4], dust: [0.74, 0.6, 0.46], sky: [1.0, 0.92, 0.82] },
+    Looks { base: art::SAND, own: [[0.93, 0.74, 0.48], [1.0, 0.84, 0.60]], path: 0.0, dirt: [0.0; 3], tufts: 0.06, grass: [1.0, 0.86, 0.5], dust: [0.94, 0.8, 0.58], sky: [1.0, 0.90, 0.74] },
+    Looks { base: art::SNOW, own: [[1.22, 1.27, 1.34], [1.34, 1.36, 1.38]], path: 0.25, dirt: [0.66, 0.62, 0.6], tufts: 0.07, grass: [0.85, 0.85, 0.75], dust: [0.95, 0.97, 1.0], sky: [0.93, 0.96, 1.0] },
+    Looks { base: GREEN, own: [[0.24, 0.44, 0.13], [0.38, 0.54, 0.18]], path: 0.8, dirt: [0.56, 0.38, 0.25], tufts: 1.5, grass: [0.5, 0.82, 0.36], dust: [0.62, 0.5, 0.38], sky: [0.88, 1.0, 0.90] },
+    Looks { base: art::ASH, own: [[1.0, 0.94, 0.9], [1.15, 1.08, 1.05]], path: 0.0, dirt: [0.0; 3], tufts: 0.0, grass: [0.0; 3], dust: [0.4, 0.36, 0.35], sky: [0.70, 0.46, 0.40] },
+];
+fn between(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+fn mixed(at: f32, f: fn(&Looks) -> Rgb) -> Rgb {
+    let (a, b, t) = biome(at);
+    between(f(&LOOKS[a]), f(&LOOKS[b]), t)
+}
+/// Which biome something belongs to that grows there.
+fn home(at: f32, own: f32) -> usize {
+    let (a, b, t) = biome(at);
+    if own < t { b } else { a }
+}
+
 fn place(x: f32, up: f32, at: f32) -> V {
     V(x + bend(at), ground(x, at) + up, at)
 }
@@ -81,18 +115,33 @@ pub struct Eye {
     front: V,
     zoom: f32,
     mid: Pos2,
+    /// How far it is behind the rock.
+    back: f32,
 }
 impl Eye {
     pub fn new(h: &Hill, r: Rect, shake: Vec2) -> Eye {
         // The eye follows the large waves only, so that the small ones are seen.
-        let mean = |from: f32, to: f32| (0..=8).map(|i| height(h.dist + from + (to - from) * i as f32 / 8.0)).sum::<f32>() / 9.0;
-        let back = h.dist - 7.6;
-        let y = mean(-9.0, 4.0).max(height(back)).max(height(h.dist) - 1.0) + 3.3 + h.radius() * 0.5;
-        let at = V(bend(back) + h.x * 0.72, y, back);
-        let to = V(bend(h.dist + 11.0) + h.x * 0.5, mean(6.0, 30.0) + 2.6, h.dist + 11.0);
-        let front = (to - at).unit();
-        let right = V(front.2, 0.0, -front.0).unit();
-        Eye { at, right, up: front.cross(right), front, zoom: (r.width() * 1.3).min(r.height() * 0.95), mid: r.center() - vec2(0.0, r.height() * 0.02) + shake }
+        let mean = |from: f32, to: f32| (0..=8).map(|i| height(h.x, h.dist + from + (to - from) * i as f32 / 8.0)).sum::<f32>() / 9.0;
+        // A large rock is seen from farther away.
+        let r0 = h.radius;
+        let far = 5.0 + r0 * 3.7;
+        let back = h.dist - far;
+        let y = mean(-far - 1.5, 4.0).max(height(h.x, back)).max(height(h.x, h.dist) - 1.0) + 2.4 + r0 * 1.8;
+        let at = V(bend(back) + h.x * 0.95, y, back);
+        let mut to = V(bend(h.dist + 11.0) + h.x * 0.9, mean(6.0, 30.0) + 1.7 + r0 * 1.2, h.dist + 11.0);
+        let zoom = (r.width() * 1.3).min(r.height() * 0.95);
+        let rock = V(bend(h.dist) + h.x, height(h.x, h.dist) + r0 * 0.4, h.dist) - at;
+        let (mut front, mut right);
+        loop {
+            front = (to - at).unit();
+            right = V(front.2, 0.0, -front.0).unit();
+            // Right behind a hilltop it looks farther down, so that the rock stays in the picture.
+            if -rock.dot(front.cross(right)) / rock.dot(front) * zoom < r.height() * 0.3 || to.1 < at.1 - 30.0 {
+                break;
+            }
+            to.1 -= 0.25;
+        }
+        Eye { at, right, up: front.cross(right), front, zoom, mid: r.center() - vec2(0.0, r.height() * 0.02) + shake, back: far }
     }
     fn far(&self, p: V) -> f32 {
         (p - self.at).dot(self.front)
@@ -185,6 +234,17 @@ fn side(at: [V; 4], look: Place, part: [f32; 2], own: Rgb) -> Side {
 const PLAIN: Rgb = [1.0; 3];
 fn block(out: &mut Vec<Side>, a: V, b: V, look: Place, scale: f32, own: Rgb) {
     let p = |x: bool, y: bool, z: bool| V(if x { b.0 } else { a.0 }, if y { b.1 } else { a.1 }, if z { b.2 } else { a.2 });
+    // Long walls take the picture several times.
+    let n = ((b.0 - a.0).max(b.2 - a.2) * scale).ceil().max(1.0);
+    if n > 1.0 {
+        let (long, step) = ((b.0 - a.0) >= (b.2 - a.2), V((b.0 - a.0) / n, 0.0, (b.2 - a.2) / n));
+        for i in 0..n as i32 {
+            let i = i as f32;
+            let (from, to) = if long { (V(a.0 + step.0 * i, a.1, a.2), V(a.0 + step.0 * (i + 1.0), b.1, b.2)) } else { (V(a.0, a.1, a.2 + step.2 * i), V(b.0, b.1, a.2 + step.2 * (i + 1.0))) };
+            block(out, from, to, look, scale, own);
+        }
+        return;
+    }
     let (w, h, d) = ((b.0 - a.0) * scale, (b.1 - a.1) * scale, (b.2 - a.2) * scale);
     let (t, f) = (true, false);
     out.push(side([p(f, t, f), p(t, t, f), p(t, f, f), p(f, f, f)], look, [w, h], own));
@@ -192,9 +252,26 @@ fn block(out: &mut Vec<Side>, a: V, b: V, look: Place, scale: f32, own: Rgb) {
     out.push(side([p(f, t, t), p(f, t, f), p(f, f, f), p(f, f, t)], look, [d, h], own));
     out.push(side([p(t, t, f), p(t, t, t), p(t, f, t), p(t, f, f)], look, [d, h], own));
     out.push(side([p(f, t, t), p(t, t, t), p(t, t, f), p(f, t, f)], look, [w, d], own));
+    out.push(side([p(f, f, f), p(t, f, f), p(t, f, t), p(f, f, t)], look, [w, d], own));
 }
 
-/// Something that broke off or falls over.
+/// A round piece, `l` to both sides and as thick as `t`.
+fn log(out: &mut Vec<Side>, l: f32, t: f32, look: Place, own: Rgb) {
+    let p = |i: usize, x: f32| {
+        let a = i as f32 / 8.0 * std::f32::consts::TAU;
+        V(x, a.cos() * t, a.sin() * t)
+    };
+    for i in 0..8 {
+        out.push(side([p(i + 1, -l), p(i + 1, l), p(i, l), p(i, -l)], [look[0], look[1] + look[3] * i as f32 / 8.0, look[2], look[3]], [0.9, 0.125], own));
+    }
+    for (x, d) in [(-l, [0usize, 2, 4, 6]), (l, [6, 4, 2, 0])] {
+        out.push(side(d.map(|i| p(i, x)), art::WHITE, [1.0, 1.0], if look == CACTUS { [0.62, 0.74, 0.42] } else { [0.72, 0.56, 0.38] }));
+    }
+}
+/// The skin of a cactus.
+const CACTUS: Place = [art::CACTUS[0][0] + 80.0, art::CACTUS[0][1] + 70.0, 40.0, 60.0];
+
+/// A cloud of dust.
 pub struct Bit {
     pub x: f32,
     pub up: f32,
@@ -202,14 +279,6 @@ pub struct Bit {
     pub go: [f32; 3],
     pub big: f32,
     pub age: f32,
-    pub look: Look,
-}
-#[derive(Clone, Copy, PartialEq)]
-pub enum Look {
-    Chunk(usize),
-    Dust,
-    /// A whole plant, and to which side it falls.
-    Plant(usize, f32),
 }
 
 enum Item<'a> {
@@ -217,6 +286,7 @@ enum Item<'a> {
     Wild(f32, f32, f32),
     Tuft(f32, f32, f32),
     Bit(&'a Bit),
+    Piece(&'a Piece),
     Rock,
 }
 
@@ -269,7 +339,8 @@ impl Draw<'_> {
             }
         }
     }
-    fn ball(&mut self, b: &Ball, mid: V, size: V, turn: Turn, own: Rgb, a: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn ball(&mut self, b: &Ball, mid: V, size: V, turn: Turn, look: Place, own: Rgb, a: f32) {
         let eye = self.eye;
         let spots: Vec<_> = b.at.iter().map(|p| eye.see(mid + turn.of(V(p.0 * size.0, p.1 * size.1, p.2 * size.2))).map(|p| p.0)).collect();
         for f in &b.faces {
@@ -280,6 +351,29 @@ impl Draw<'_> {
                 continue;
             }
             let n = b.out[f[0]] + b.out[f[1]] + b.out[f[2]];
+            // On the large rock, the pictures from the three sides run into each other.
+            if b.faces.len() > 3000 {
+                for axis in 0..3 {
+                    let part = f.map(|i| {
+                        let n = b.out[i];
+                        let w = [n.0, n.1, n.2].map(|v| v.abs().powi(4));
+                        w[axis] / w[..=axis].iter().sum::<f32>().max(1e-6)
+                    });
+                    if axis > 0 && part.iter().all(|a| *a < 0.02) {
+                        continue;
+                    }
+                    let first = self.mesh.vertices.len() as u32;
+                    for ((i, pos), part) in f.iter().zip([p, q, r]).zip(part) {
+                        let o = b.at[*i];
+                        let (u, w) = [(o.1, o.2), (o.0, o.2), (o.0, o.1)][axis];
+                        let shade = 0.66 + 0.34 * smooth(-0.9, 0.35, turn.of(o).1);
+                        let c = tint(own, light(turn.of(b.out[*i]))).map(|k| k * shade);
+                        self.mesh.vertices.push(Vertex { pos, uv: inside(look, (u * 0.38 + 0.5).clamp(0.0, 1.0), (w * 0.38 + 0.5).clamp(0.0, 1.0)), color: color(c, if axis == 0 { a } else { a * part }) });
+                    }
+                    self.mesh.indices.extend([first, first + 1, first + 2]);
+                }
+                continue;
+            }
             let first = self.mesh.vertices.len() as u32;
             for (i, pos) in f.iter().zip([p, q, r]) {
                 let (o, v) = (b.at[*i], b.out[*i]);
@@ -289,12 +383,13 @@ impl Draw<'_> {
                 // Darker below, where the ground is close.
                 let shade = 0.66 + 0.34 * smooth(-0.9, 0.35, turn.of(o).1);
                 let c = tint(own, light(world)).map(|k| k * shade);
-                self.mesh.vertices.push(Vertex { pos, uv: inside(art::STONE, (u * 0.38 + 0.5).clamp(0.0, 1.0), (w * 0.38 + 0.5).clamp(0.0, 1.0)), color: color(c, a) });
+                self.mesh.vertices.push(Vertex { pos, uv: inside(look, (u * 0.38 + 0.5).clamp(0.0, 1.0), (w * 0.38 + 0.5).clamp(0.0, 1.0)), color: color(c, a) });
             }
             self.mesh.indices.extend([first, first + 1, first + 2]);
         }
     }
-    fn built(&mut self, sides: &[Side], foot: V, turn: Turn, a: f32) {
+    /// `stands`: it is darker at its foot.
+    fn built(&mut self, sides: &[Side], foot: V, turn: Turn, stands: bool, a: f32) {
         let mut all: Vec<_> = sides
             .iter()
             .filter_map(|s| {
@@ -310,7 +405,7 @@ impl Draw<'_> {
             let c = tint(s.own, light(n));
             let low = w.iter().map(|p| p.1).fold(f32::MAX, f32::min);
             // Darker near the ground.
-            let c4 = w.map(|p| color(c.map(|k| k * if low - foot.1 < 0.3 && p.1 - foot.1 < 0.3 { 0.62 } else { 1.0 }), a));
+            let c4 = w.map(|p| color(c.map(|k| k * if stands && low - foot.1 < 0.3 && p.1 - foot.1 < 0.3 { 0.62 } else { 1.0 }), a));
             let (u, v) = (s.part[0].min(1.0), s.part[1].min(1.0));
             self.quad([p, q, r, t], [inside(s.look, 0.0, 0.0), inside(s.look, u, 0.0), inside(s.look, u, v), inside(s.look, 0.0, v)], c4);
         }
@@ -325,16 +420,25 @@ pub struct View {
     pictures: [TextureHandle; 2],
     rock: Ball,
     stones: [Ball; 3],
+    /// Simple ones, for the many pieces.
+    small: [Ball; 2],
     hut: Vec<Side>,
     tower: Vec<Side>,
     fence: Vec<Side>,
     hay: Vec<Side>,
+    pyramid: Vec<Side>,
+    castle: Vec<Side>,
 }
 
 /// How far the ground is drawn.
 const SIGHT: f32 = 175.0;
+/// How much of the ground is worn off: in patches where the rocks roll.
+fn worn(x: f32, at: f32) -> f32 {
+    let n = noise(x / 5.5, at / 12.0, 0, 410) * 0.7 + noise(x / 1.6, at / 2.6, 0, 411) * 0.3;
+    smooth(WIDE + 1.0, WIDE - 2.0, x.abs() + (n - 0.5) * 3.2) * smooth(0.4, 0.66, n) * 0.95
+}
 /// Ground beside the way, from its middle. Each piece lies inside one tile of six metres.
-const ACROSS: [f32; 16] = [0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 12.0, 15.0, 18.0, 24.0, 30.0, 42.0, 60.0, 84.0, 120.0];
+const ACROSS: [f32; 17] = [0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 12.0, 15.0, 18.0, 21.0, 24.0, 30.0, 42.0, 60.0, 84.0, 120.0];
 
 impl View {
     pub fn new(ctx: &eframe::egui::Context) -> View {
@@ -387,7 +491,28 @@ impl View {
             hay.push(side([p(i, 0.55), p(i + 1, 0.55), p(i + 1, -0.55), p(i, -0.55)], [art::STRAW[0], art::STRAW[1] + (i % 9) as f32 * 26.0, 256.0, 256.0], [0.5, 0.1], [1.05, 1.0, 0.95]));
         }
         hay.push(side([V(-0.66, 1.22, -0.55), V(0.66, 1.22, -0.55), V(0.66, -0.1, -0.55), V(-0.66, -0.1, -0.55)], art::HAY_END, [1.0, 1.0], [1.1, 1.05, 1.0]));
-        View { pictures: art::load(ctx), rock: Ball::new(4, 21), stones: [Ball::new(3, 31), Ball::new(3, 47), Ball::new(3, 58)], hut, tower, fence, hay }
+        let (mut pyramid, mut castle) = (vec![], vec![]);
+        for i in 0..6 {
+            let (w, y) = (4.0 - i as f32 * 0.66, i as f32 * 0.84);
+            block(&mut pyramid, V(-w, if i == 0 { -1.2 } else { y }, -w), V(w, y + 0.84, w), art::BRICK, 0.3, [1.2, 1.0, 0.7]);
+        }
+        let stone = [1.02, 1.0, 0.98];
+        block(&mut castle, V(-3.9, -1.2, -3.0), V(3.9, 3.0, 3.0), art::BRICK, 0.33, stone);
+        block(&mut castle, V(-1.7, 3.0, -1.4), V(1.7, 5.4, 1.6), art::BRICK, 0.33, stone);
+        for i in 0..7 {
+            let x = -3.3 + i as f32 * 1.1;
+            block(&mut castle, V(x - 0.3, 3.0, -3.0), V(x + 0.3, 3.5, -2.6), art::BRICK, 0.33, stone);
+        }
+        for (x, z) in [(-3.9, 2.8), (3.9, 2.8), (-3.9, -2.8), (3.9, -2.8)] {
+            block(&mut castle, V(x - 0.95, -1.2, z - 0.95), V(x + 0.95, 4.9, z + 0.95), art::BRICK, 0.33, stone);
+            let (top, e, y) = (V(x, 6.9, z), 1.15, 4.9);
+            let c = [V(x - e, y, z - e), V(x + e, y, z - e), V(x + e, y, z + e), V(x - e, y, z + e)];
+            for i in 0..4 {
+                castle.push(side([top, top, c[(i + 1) % 4], c[i]], art::ROOF, [0.6, 0.9], PLAIN));
+            }
+        }
+        castle.push(side([V(-0.9, 2.1, -3.03), V(0.9, 2.1, -3.03), V(0.9, -0.3, -3.03), V(-0.9, -0.3, -3.03)], art::WOOD, [0.7, 0.9], [0.6, 0.52, 0.46]));
+        View { pictures: art::load(ctx), rock: Ball::new(4, 21), stones: [Ball::new(3, 31), Ball::new(3, 47), Ball::new(3, 58)], small: [Ball::new(1, 61), Ball::new(1, 75)], hut, tower, fence, hay, pyramid, castle }
     }
 
     pub fn show(&self, paint: &Painter, r: Rect, eye: &Eye, h: &Hill, bits: &[Bit], left: f32) {
@@ -397,12 +522,14 @@ impl View {
             let d = (p - eye.mid) / eye.zoom;
             pos2(((d.x.atan() + yaw) * art::SKY_TURN + art::SKY[0] as f32 / 2.0) / art::SKY[0] as f32, ((d.y.atan() - tilt) * art::SKY_TURN + art::SKY_LINE).clamp(1.0, art::SKY[1] as f32 - 2.0) / art::SKY[1] as f32)
         };
+        let air = mixed(h.dist, |l| l.sky);
+        let fogs = tint(HAZE, air);
         let mut sky = Mesh::with_texture(self.pictures[1].id());
         let (nx, ny) = (12, 10);
         for j in 0..=ny {
             for i in 0..=nx {
                 let pos = r.min + r.size() * vec2(i as f32 / nx as f32, j as f32 / ny as f32);
-                sky.vertices.push(Vertex { pos, uv: uv(pos), color: Color32::WHITE });
+                sky.vertices.push(Vertex { pos, uv: uv(pos), color: color(air, 1.0) });
             }
         }
         for j in 0..ny {
@@ -414,48 +541,55 @@ impl View {
         paint.add(Shape::mesh(sky));
 
         // All that stands on the hill, the farthest first.
-        let mut items: Vec<(f32, Item)> = vec![(h.dist, Item::Rock)];
-        items.extend(h.things.iter().filter(|t| !t.gone).map(|t| (t.at, Item::Thing(t.kind, t.x, t.at))));
+        let mut items: Vec<(f32, Item)> = vec![(h.dist - h.radius * 0.5, Item::Rock)];
+        items.extend(h.things.iter().filter(|t| !t.gone).map(|t| (t.at - (KINDS[t.kind].half * 0.9 - 1.0).max(0.0), Item::Thing(t.kind, t.x, t.at))));
+        items.extend(h.pieces.iter().filter(|p| p.at < h.dist + SIGHT - 8.0).map(|p| (p.at - 0.8, Item::Piece(p))));
         // A little later than their place, so that no ground covers them.
         items.extend(bits.iter().map(|b| (b.at - 1.5, Item::Bit(b))));
-        for i in ((h.dist - 4.0) / 4.0) as i32..((h.dist + SIGHT - 8.0) / 4.0) as i32 {
+        for i in ((h.dist - eye.back * 0.5) / 4.0) as i32..((h.dist + SIGHT - 8.0) / 4.0) as i32 {
             for k in 0..6 {
                 let (a, b) = (hash(i, k, 300), hash(i, k, 301));
-                let out = WIDE + 3.0 + a.powf(1.6) * 48.0;
+                let out = WIDE + 2.6 + a.powf(1.6) * 50.0;
                 if hash(i, k, 302) < 0.62 {
                     let at = i as f32 * 4.0 + b * 4.0;
                     items.push((at, Item::Wild(if k % 2 == 0 { out } else { -out }, at, hash(i, k, 303))));
                 }
             }
         }
-        for i in ((h.dist - 5.0) * 2.0) as i32..((h.dist + 42.0) * 2.0) as i32 {
-            for k in 0..9 {
+        for i in ((h.dist - eye.back * 0.65) * 2.0) as i32..((h.dist + 42.0) * 2.0) as i32 {
+            for k in 0..14 {
                 let (a, b) = (hash(i, k, 310), hash(i, k, 311));
-                // Thick at both edges of the way, and hardly any in its middle.
-                let x = if k == 0 { a * 2.0 - 1.0 } else { (0.86 + a * a * 1.6) * if k % 2 == 0 { 1.0 } else { -1.0 } } * WIDE;
-                let at = (i as f32 + b) * 0.5;
+                let (x, at) = ((a * 2.0 - 1.0) * WIDE * 1.35, (i as f32 + b) * 0.5);
+                let many = LOOKS[home(at, a)].tufts;
+                // More of it where the grass is not worn off.
+                if hash(i, k, 313) > many * (0.65 - 0.5 * worn(x, at)) {
+                    continue;
+                }
                 items.push((at, Item::Tuft(x, at, hash(i, k, 312))));
             }
         }
         items.sort_by(|a, b| b.0.total_cmp(&a.0));
 
         // Rows of ground, always at the same places, and closer together near the eye.
-        let start = ((h.dist - 6.4) * 2.0).floor() / 2.0;
+        let fine = if eye.back < 11.0 { 0.5 } else { 1.0 };
+        let start = (h.dist - eye.back + 1.2).floor();
         let edge = |d: f32| ((h.dist + d) / 6.0).ceil() * 6.0;
         let (one, two) = (edge(16.0), edge(60.0));
         let mut rows = vec![];
         let mut d = start;
         while d < h.dist + SIGHT {
             rows.push(d);
-            d += if d < one { 0.5 } else if d < two { 2.0 } else { 6.0 };
+            d += if d < one { fine } else if d < two { 2.0 } else { 6.0 };
         }
         let mut xs: Vec<f32> = ACROSS.iter().skip(1).rev().map(|x| -x).collect();
         xs.extend(ACROSS);
         struct Node {
             at: Option<Pos2>,
-            grass: Rgb,
-            dirt: Rgb,
+            /// How dry and how worn the ground is, its light, and how far it belongs to the next biome.
+            dry: f32,
             path: f32,
+            light: Rgb,
+            next: f32,
             fog: f32,
         }
         let grid: Vec<Vec<Node>> = rows
@@ -463,17 +597,13 @@ impl View {
             .map(|&d| {
                 let far = d - eye.at.2;
                 let fog = haze(far);
+                let t = biome(d).2;
                 xs.iter()
                     .map(|&x| {
                         let p = place(x, 0.0, d);
                         let n = V(ground(x - 0.7, d) - ground(x + 0.7, d), 1.4, ground(x, d - 0.7) - ground(x, d + 0.7)).unit();
-                        let l = light(n);
-                        let dry = fbm(x / 11.0, d / 11.0, 0, 3, 400);
-                        let g = [0.44 + dry * 0.26, 0.52 + dry * 0.1, 0.19 + dry * 0.1];
-                        // Where the rocks roll, the grass is worn off.
-                        let worn = noise(x / 2.2, d / 5.0, 0, 410) * 0.7 + noise(x / 0.9, d / 1.7, 0, 411) * 0.3;
-                        let path = smooth(WIDE + 0.9, WIDE - 1.8, x.abs() + (worn - 0.5) * 3.2) * (0.5 + worn * 0.55).min(1.0);
-                        Node { at: eye.see(p).map(|p| p.0), grass: tint(g, l), dirt: tint([0.74, 0.6, 0.44], l), path, fog }
+                        let next = if t > 0.0 && t < 1.0 { smooth(0.1, 0.9, t + (fbm(x / 9.0, d / 9.0, 0, 3, 420) - 0.5) * 1.1 * (1.0 - (t * 2.0 - 1.0).abs())) } else { t };
+                        Node { at: eye.see(p).map(|p| p.0), dry: fbm(x / 11.0, d / 11.0, 0, 3, 400), path: worn(x, d), light: light(n), next, fog }
                     })
                     .collect()
             })
@@ -492,9 +622,10 @@ impl View {
                     continue;
                 }
                 let base = if plain { 1.0 } else { art::MEAN };
-                let paints = |own: fn(&Node) -> Rgb, a: fn(&Node) -> f32| n.map(|n| {
-                    let (c, f) = (own(n), n.fog);
-                    color([0, 1, 2].map(|k| (c[k] * if plain { art::MEAN } else { 1.0 }) * (1.0 - f) + HAZE[k] * f / base), a(n))
+                // `a`: how solid this layer is at each corner.
+                let paints = |own: [Rgb; 2], a: fn(&Node) -> f32, k: f32| n.map(|n| {
+                    let c = tint(between(own[0], own[1], n.dry), n.light);
+                    color([0, 1, 2].map(|k| (c[k] * if plain { art::MEAN } else { 1.0 }) * (1.0 - n.fog) + fogs[k] * n.fog / base), (a(n) * k).min(1.0))
                 });
                 // Far and wide pieces take the whole tile, whatever their size.
                 let along = |d: f32| (d - (a / 6.0).floor() * 6.0) / 6.0;
@@ -504,11 +635,23 @@ impl View {
                     let (u, v, w, x) = ((xs[i] - left) / wide, (xs[i + 1] - left) / wide, 1.0 - along(b).min(1.0), 1.0 - along(a));
                     [inside(place, u, w), inside(place, v, w), inside(place, v, x), inside(place, u, x)]
                 };
-                let (grass, dirt) = if near { (art::GRASS, art::DIRT) } else { (art::GRASS_FAR, art::DIRT_FAR) };
                 let white = [inside(art::WHITE, 0.5, 0.5); 4];
-                draw.quad([p, q, s, t], if plain { white } else { uv(grass) }, paints(|n| n.grass, |_| 1.0));
-                if n.iter().any(|n| n.path > 0.01) {
-                    draw.quad([p, q, s, t], if plain { white } else { uv(dirt) }, paints(|n| n.dirt, |n| n.path));
+                let pick = |l: [Place; 2]| if plain { white } else { uv(l[!near as usize]) };
+                let (here, then, _) = biome(a);
+                let l = &LOOKS[here];
+                // Cooled lava is much darker than the other grounds.
+                let dark = |l: &Looks| if plain && l.base == art::ASH { l.own.map(|c| c.map(|v| v * 0.42)) } else { l.own };
+                draw.quad([p, q, s, t], pick(l.base), paints(dark(l), |_| 1.0, 1.0));
+                let dirt = [art::DIRT, art::DIRT_FAR];
+                if l.path > 0.0 && n.iter().any(|n| n.path > 0.01) {
+                    draw.quad([p, q, s, t], pick(dirt), paints([l.dirt; 2], |n| n.path, l.path));
+                }
+                if n.iter().any(|n| n.next > 0.0) {
+                    let l = &LOOKS[then];
+                    draw.quad([p, q, s, t], pick(l.base), paints(dark(l), |n| n.next, 1.0));
+                    if l.path > 0.0 {
+                        draw.quad([p, q, s, t], pick(dirt), paints([l.dirt; 2], |n| n.path * n.next, l.path));
+                    }
                 }
             }
             while next.peek().is_some_and(|i| i.0 - 1.0 >= a || j == 0) {
@@ -532,95 +675,139 @@ impl View {
     }
 
     fn item(&self, draw: &mut Draw, item: Item, h: &Hill, left: f32) {
+        let back = draw.eye.back;
         // Far things come out of the haze, and what was passed does not hide the rock.
-        let solid = |at: f32| (1.0 - haze(at - draw.dist + 7.6) * 0.85).min(((draw.dist + SIGHT - at) / 30.0).clamp(0.0, 1.0)).min(((at - draw.dist + 4.0) / 2.6).clamp(0.0, 1.0));
-        let small = |at: f32, look: [Place; 2], high: f32, draw: &Draw| if draw.eye.zoom / (at - draw.eye.at.2).max(0.5) * high < look[0][3] * 0.36 { look[1] } else { look[0] };
+        let mist = |at: f32| (1.0 - haze(at - draw.dist + back) * 0.85).min(((draw.dist + SIGHT - at) / 30.0).clamp(0.0, 1.0));
+        let solid = |at: f32| mist(at).min(((at - draw.dist + back * 0.52) / (back * 0.34)).clamp(0.0, 1.0));
         match item {
             Item::Thing(kind, x, at) => {
                 let (k, a) = (&KINDS[kind], solid(at));
                 let foot = place(x, 0.0, at);
                 let own = hash(at as i32, 1, 320);
+                let grey = if home(at, own) == 5 { [0.5, 0.46, 0.45] } else if home(at, own) == 2 { [1.0, 0.82, 0.6] } else { [0.95, 0.92, 0.88] };
                 match kind {
-                    0 | 4 => {
+                    0 | 4 | 8 | 10 | 14 => {
                         draw.shadow(x, at, k.half * 1.9, k.high, 0.5 * a);
-                        self.plant(draw, kind, x, at, 0.0, 0.0, a);
+                        self.plant(draw, kind, x, at, a);
                     }
-                    1 | 5 => {
+                    1 | 5 | 11 => {
                         let w = k.half;
                         draw.shadow(x, at, w * 2.5, k.high, 0.6 * a);
                         let size = V(w * 1.05, k.high * 0.62, w * 0.95);
-                        draw.ball(&self.stones[(own * 2.99) as usize], foot + V(0.0, k.high * 0.38, 0.0), size, Turn::yaw(own * 6.0), if kind == 1 { [0.95, 0.94, 0.92] } else { [0.9, 0.84, 0.76] }, a);
+                        draw.ball(&self.stones[(own * 2.99) as usize], foot + V(0.0, k.high * 0.38, 0.0), size, Turn::yaw(own * 6.0), art::STONE, grey, a);
+                    }
+                    9 => {
+                        draw.shadow(x, at, 1.2, 1.5, 0.45 * a);
+                        let ball = |draw: &mut Draw, x: f32, y: f32, z: f32, r: f32, look, own| draw.ball(&self.small[0], foot + V(x, y, z), V(r, r, r), Turn::yaw(0.0), look, own, a);
+                        for (y, r) in [(0.42, 0.56), (1.1, 0.42), (1.62, 0.3)] {
+                            ball(draw, 0.0, y, 0.0, r, art::SNOW[0], [1.3, 1.33, 1.38]);
+                        }
+                        for (x, y, r, c) in [(-0.1, 1.72, 0.045, [0.05; 3]), (0.1, 1.72, 0.045, [0.05; 3]), (0.0, 1.62, 0.07, [1.0, 0.45, 0.1]), (0.0, 1.2, 0.05, [0.05; 3]), (0.0, 1.0, 0.05, [0.05; 3])] {
+                            ball(draw, x, y, if y > 1.5 { -0.3 } else { -0.42 }, r, art::WHITE, c);
+                        }
                     }
                     _ => {
                         let (sides, turn) = match kind {
                             2 => (&self.fence, (own - 0.5) * 0.5),
                             3 => (&self.hay, (own - 0.5) * 1.0),
                             6 => (&self.hut, (own - 0.5) * 0.9),
+                            12 => (&self.pyramid, (own - 0.5) * 0.8),
+                            13 => (&self.castle, (own - 0.5) * 0.3),
                             _ => (&self.tower, 0.0),
                         };
                         draw.shadow(x, at, k.half * 2.1, k.high * 0.8, 0.5 * a);
-                        draw.built(sides, foot, Turn::yaw(turn), a);
+                        draw.built(sides, foot, Turn::yaw(turn), true, a);
                     }
                 }
             }
             Item::Wild(x, at, own) => {
                 let a = solid(at);
                 let high = 4.5 + own * 5.0;
-                let (look, wide, high) = match (own * 977.0).fract() {
-                    k if k < 0.38 => (art::PINE[0], 0.5, high),
-                    k if k < 0.72 => (art::PINE[1], 0.5, high),
-                    k if k < 0.86 => (art::LEAFY, 0.8, high * 0.85),
-                    k if k < 0.95 => (art::BUSH[(k > 0.9) as usize], 1.3, 1.0 + own),
-                    _ => {
-                        draw.shadow(x, at, 1.6, 0.8, 0.5 * a);
-                        return draw.ball(&self.stones[1], place(x, 0.2, at), V(0.8, 0.6, 0.7), Turn::yaw(own * 9.0), [0.9, 0.88, 0.85], a);
-                    }
+                let k = (own * 977.0).fract();
+                let here = home(at, (own * 311.0).fract());
+                let stone = match here {
+                    2 => 0.45,
+                    5 => 0.5,
+                    _ => 0.06,
+                };
+                if k < stone {
+                    draw.shadow(x, at, 1.6, 0.8, 0.5 * a);
+                    let c = if here == 2 { [1.0, 0.8, 0.56] } else if here == 5 { [0.44, 0.4, 0.39] } else { [0.9, 0.88, 0.85] };
+                    let s = 0.6 + own * if stone > 0.1 { 2.2 } else { 0.4 };
+                    return draw.ball(&self.small[(own * 99.0) as usize % 2], place(x, 0.25 * s, at), V(s, s * 0.75, s * 0.9), Turn::yaw(own * 9.0), art::STONE, c, a);
+                }
+                let (look, wide, high) = match here {
+                    2 => (art::CACTUS, 0.667, high * 0.5),
+                    3 => (art::SNOW_PINE, 0.5, high),
+                    5 => (art::DEAD, 0.6, high * 0.8),
+                    1 if k < 0.75 => (art::AUTUMN, 0.8, high * 0.9),
+                    4 if k < 0.55 => (art::PALM, 0.625, high * 1.05),
+                    4 if k < 0.85 => (art::LEAFY, 0.8, high),
+                    _ if k < 0.42 => (art::PINE[0], 0.5, high),
+                    _ if k < 0.74 => (art::PINE[1], 0.5, high),
+                    _ if k < 0.88 => (art::LEAFY, 0.8, high * 0.85),
+                    _ => (art::BUSH[(k > 0.94) as usize], 1.3, 1.0 + own),
                 };
                 if at - draw.dist < 70.0 {
                     draw.shadow(x, at, high * wide * 0.8, high * 0.8, 0.45 * a);
                 }
                 let k = 0.82 + own * 0.3;
-                draw.sprite(place(x, -0.08, at), high * wide, high, small(at, look, high, draw), 0.0, color([k, k, k * 0.95], a));
+                draw.sprite(place(x, -0.08, at), high * wide, high, self.near(draw, look, high, at), 0.0, color([k, k, k * 0.95], a));
             }
             Item::Tuft(x, at, own) => {
                 let near = ((draw.dist + 42.0 - at) / 16.0).clamp(0.0, 1.0);
                 let size = 0.3 + own * 0.42;
-                let c = [0.62 + own * 0.3, 0.74 + own * 0.2, 0.44 + own * 0.14];
+                let c = mixed(at, |l| l.grass).map(|v| v * (0.82 + own * 0.3));
                 draw.sprite(place(x, -0.03, at), size * 1.25, size, art::TUFTS[(own * 399.0) as usize % 4], 0.0, color(c, near));
             }
             Item::Bit(b) => {
                 let fade = ((1.3 - b.age) * 2.5).clamp(0.0, 1.0);
-                match b.look {
-                    Look::Plant(kind, side) => {
-                        // Falls over faster and faster.
-                        self.plant(draw, kind, b.x, b.at, b.up, side * (b.age * b.age * 5.0).min(1.5), fade);
-                    }
-                    Look::Dust => {
-                        let size = b.big * (1.0 + b.age * 2.6);
-                        draw.sprite(place(b.x, (b.up - size * 0.3).max(0.02), b.at), size, size, art::PUFF, b.big * 9.0, color([0.8, 0.72, 0.6], 0.25 * fade));
-                    }
-                    Look::Chunk(kind) => {
-                        let mid = place(b.x, b.up + b.big * 0.5, b.at);
-                        let (s, c) = (b.age * 8.0 + b.big * 60.0).sin_cos();
-                        let turn = Turn([V(c, s, 0.0), V(-s * 0.8, c * 0.8, 0.6), V(s * 0.6, -c * 0.6, 0.8)]);
-                        if matches!(kind, 1 | 5 | 7) {
-                            return draw.ball(&self.stones[2], mid, V(b.big, b.big, b.big) * 0.7, turn, [0.95, 0.92, 0.88], fade);
-                        }
-                        let (look, own) = match kind {
-                            0 | 4 => (art::WHITE, [0.36, 0.5, 0.18]),
-                            3 => (art::STRAW, PLAIN),
-                            6 if b.big > 0.25 => (art::ROOF, PLAIN),
-                            _ => (art::WOOD, [1.1, 1.05, 1.0]),
-                        };
-                        let (l, t) = if matches!(kind, 2 | 6) { (b.big * 1.5, b.big * 0.22) } else { (b.big * 0.5, b.big * 0.35) };
-                        let mut sides = vec![];
-                        block(&mut sides, V(-l, -t, -t), V(l, t, t), look, 0.4, own);
-                        draw.built(&sides, mid - V(0.0, 1.0, 0.0), Turn(turn.0), fade);
-                    }
+                let size = b.big * (1.0 + b.age * 2.6);
+                draw.sprite(place(b.x, (b.up - size * 0.3).max(0.02), b.at), size, size, art::PUFF, b.big * 9.0, color(mixed(b.at, |l| l.dust), 0.25 * fade));
+            }
+            Item::Piece(p) => {
+                // Only what is right before the eye goes away.
+                let a = mist(p.at).min(((p.at - draw.eye.at.2 - 1.2) / 1.5).clamp(0.0, 1.0));
+                let foot = V(p.x + bend(p.at), p.y, p.at);
+                let here = home(p.at, p.own);
+                if p.at - draw.dist < 50.0 {
+                    draw.shadow(p.x, p.at, p.big * 1.9, p.big * 0.6, 0.4 * a / (1.0 + (p.y - height(p.x, p.at)).max(0.0)));
                 }
+                // Turned around its height, then rolled on.
+                let (s, c) = (p.own * 3.0 - 1.5).sin_cos();
+                let (sin, cos) = p.turn.sin_cos();
+                let around = |v: V| V(v.0 * c + v.2 * s, v.1, -v.0 * s + v.2 * c);
+                let turn = Turn([around(V(1.0, 0.0, 0.0)), around(V(0.0, cos, sin)), around(V(0.0, -sin, cos))]);
+                let (look, own, long, thick, deep) = match p.form {
+                    Form::Stone | Form::Snow => {
+                        let (look, own) = if p.form == Form::Snow { (art::SNOW[0], [1.3, 1.33, 1.38]) } else if here == 5 { (art::STONE, [0.5, 0.46, 0.45]) } else { (art::STONE, [0.95, 0.9, 0.84]) };
+                        let r = p.big;
+                        return draw.ball(&self.small[(p.own * 2.0) as usize % 2], foot + V(0.0, r * 0.7, 0.0), V(r, r * 0.85, r * 0.9), turn, look, own, a);
+                    }
+                    Form::Leaves => {
+                        let (size, c) = (p.big * 2.4, if here == 1 { [1.0, 0.62, 0.3] } else { [0.95, 0.95, 0.85] });
+                        return draw.sprite(foot - V(0.0, 0.05, 0.0), size * 1.3, size, art::BUSH[(p.own > 0.5) as usize][1], p.turn.sin() * 0.5, color(c, a));
+                    }
+                    Form::Log => (art::WOOD, if here == 5 { [0.4, 0.36, 0.34] } else { [0.95, 0.9, 0.85] }, 1.5, 0.3, 0.3),
+                    Form::Plank => (art::WOOD, [1.1, 1.05, 1.0], 0.28, 0.08, 1.3),
+                    Form::Roof => (art::ROOF, PLAIN, 0.8, 0.07, 0.9),
+                    Form::Brick => (art::BRICK, if here == 2 { [1.2, 1.0, 0.7] } else { [1.05, 1.02, 0.97] }, 0.9, 0.5, 0.6),
+                    Form::Straw => (art::STRAW, PLAIN, 0.8, 0.45, 0.6),
+                    Form::Cactus => (CACTUS, [1.1, 1.1, 1.0], 0.9, 0.4, 0.4),
+                };
+                let (l, t, d) = (long * p.big, thick * p.big, deep * p.big);
+                let mut sides = vec![];
+                let round = matches!(p.form, Form::Log | Form::Cactus);
+                if round {
+                    log(&mut sides, l, t, look, own);
+                } else {
+                    block(&mut sides, V(-l, -t, -d), V(l, t, d), look, 0.4, own);
+                }
+                // Its lowest edge touches the ground.
+                draw.built(&sides, foot + V(0.0, if round { t } else { t * cos.abs() + d * sin.abs() }, 0.0), turn, false, a);
             }
             Item::Rock => {
-                let r = h.radius();
+                let r = h.radius;
                 // The shadow moves away from a rock in the air, and gets weaker.
                 let off = h.up * 0.6;
                 draw.shadow(h.x + off, h.dist + off, r * 2.3, r * 1.3, 0.72 / (1.0 + h.up * 0.5));
@@ -629,22 +816,33 @@ impl View {
                 // Forward around the axis across the way, then a little sideways.
                 let lean = |p: V| V(p.0 * lc - p.1 * ls, p.0 * ls + p.1 * lc, p.2);
                 let turn = Turn([lean(V(1.0, 0.0, 0.0)), lean(V(0.0, cos, sin)), lean(V(0.0, -sin, cos))]);
-                draw.ball(&self.rock, place(h.x, h.up + r * 0.93, h.dist), V(r, r, r), turn, [1.02, 0.96, 0.88], 1.0);
+                draw.ball(&self.rock, place(h.x, h.up + r * 0.93, h.dist), V(r, r, r), turn, art::STONE, [1.02, 0.96, 0.88], 1.0);
             }
         }
     }
-    #[allow(clippy::too_many_arguments)]
-    fn plant(&self, draw: &mut Draw, kind: usize, x: f32, at: f32, up: f32, lean: f32, a: f32) {
+    /// The large picture, or the small one for far away.
+    fn near(&self, draw: &Draw, look: [Place; 2], high: f32, at: f32) -> Place {
+        let s = draw.eye.zoom / (at - draw.eye.at.2).max(0.5) * high;
+        if s < look[0][3] * 0.36 { look[1] } else { look[0] }
+    }
+    fn plant(&self, draw: &mut Draw, kind: usize, x: f32, at: f32, a: f32) {
         let own = hash(at as i32, 2, 321);
         let high = KINDS[kind].high * (1.0 + own * 0.15);
-        let (look, wide, high) = match (kind, own < 0.6) {
-            (0, one) => (art::BUSH[one as usize], 1.65, high * 1.2),
-            (_, true) => (art::PINE[(own < 0.3) as usize], 0.56, high),
-            _ => (art::LEAFY, 0.8, high),
+        let here = home(at, own);
+        let (look, wide) = match (kind, here) {
+            (0, _) => (art::BUSH[(own < 0.6) as usize], 1.37),
+            (8, _) => (art::CACTUS, 0.667),
+            (10, _) => (art::PALM, 0.625),
+            (14, _) => (art::DEAD, 0.6),
+            (_, 1) => (art::AUTUMN, 0.8),
+            (_, 3) => (art::SNOW_PINE, 0.56),
+            (_, 4) => (art::LEAFY, 0.8),
+            _ if own < 0.6 => (art::PINE[(own < 0.3) as usize], 0.56),
+            _ => (art::LEAFY, 0.8),
         };
-        let s = draw.eye.zoom / (at - draw.eye.at.2).max(0.5) * high;
-        let look = if s < look[0][3] * 0.36 { look[1] } else { look[0] };
-        draw.sprite(place(x, up - 0.05, at), if kind == 0 { wide } else { high * wide }, high, look, lean, color([1.0, 1.0, 0.96], a));
+        let high = if kind == 0 { high * 1.2 } else { high };
+        let c = if kind == 0 && here == 1 { [1.0, 0.66, 0.36] } else { [1.0, 1.0, 0.96] };
+        draw.sprite(place(x, -0.05, at), high * wide, high, self.near(draw, look, high, at), 0.0, color(c, a));
     }
 }
 
@@ -666,7 +864,9 @@ mod tests {
         let (mut most, t) = (0, Instant::now());
         for i in 0..60 {
             (0..20).for_each(|_| drop(h.step((i as f32).sin(), false, &mut r)));
-            h.energy = 100.0;
+            // Small ones, large ones, and much that is broken.
+            h.energy = if i < 30 { 100.0 } else { 6000.0 };
+            h.over = false;
             let mut out = ctx.run_ui(RawInput::default(), |_| {
                 let paint = Painter::new(ctx.clone(), LayerId::background(), area);
                 view.show(&paint, area, &Eye::new(&h, area, Vec2::ZERO), &h, &[], 0.0);
@@ -677,6 +877,6 @@ mod tests {
             most = most.max(n);
         }
         println!("{most} triangles, {:?} for each picture", t.elapsed() / 60);
-        assert!(most < 40_000, "{most}");
+        assert!(most < 60_000, "{most}");
     }
 }

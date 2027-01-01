@@ -318,7 +318,7 @@ fn a_rock_rolls_down() {
         // On until things break, then a picture of it.
         let mut n = 0;
         while hill(&h).broken < 4 && n < 300 && !hill(&h).over {
-            let (x, next) = (hill(&h).x, hill(&h).things.iter().find(|t| !t.done && t.at > hill(&h).dist + 2.0).unwrap().x);
+            let (x, next) = (hill(&h).x, hill(&h).things.iter().find(|t| !t.gone && t.kind < 5 && t.at > hill(&h).dist + 4.0 && (t.x - hill(&h).x).abs() < 5.0).map_or(0.0, |t| t.x));
             for (k, on) in [(Key::ArrowLeft, next < x - 0.5), (Key::ArrowRight, next > x + 0.5)] {
                 if on { h.key_down(k) } else { h.key_up(k) }
             }
@@ -327,24 +327,20 @@ fn a_rock_rolls_down() {
         }
         assert!(hill(&h).broken >= 4, "{} after {n}", hill(&h).broken);
         shot(&mut h, name);
-        {
-            let g = h.state_mut().hill.hill.as_mut().unwrap();
-            for (i, t) in g.things.iter_mut().filter(|t| t.at > g.dist + 5.0).enumerate() {
-                (t.kind, t.x) = ([7, 0, 6, 1, 5, 3, 2, 4][i % 8], [-3.2, 3.5, 2.6, -1.0, 0.6, -3.8, 3.0, -4.0][i % 8]);
+        // Every biome, with a larger rock each time, and the pieces that it leaves.
+        use hexagames::{games::rules_hill::{BIOMES, Hill, LONG}, rng::Rng};
+        for (i, b) in BIOMES.iter().enumerate() {
+            let energy = [100.0, 300.0, 700.0, 1600.0, 4000.0, 9000.0][i];
+            h.state_mut().hill.hill = Some(Hill::from(LONG * i as f32 + 60.0, energy, &mut Rng::new(3)));
+            for _ in 0..70 {
+                let (x, next) = (hill(&h).x, hill(&h).things.iter().find(|t| !t.gone && t.at > hill(&h).dist + 6.0).map_or(0.0, |t| t.x));
+                for (k, on) in [(Key::ArrowLeft, next < x - 0.5), (Key::ArrowRight, next > x + 0.5)] {
+                    if on { h.key_down(k) } else { h.key_up(k) }
+                }
+                h.step();
             }
-        }
-        h.step();
-        shot(&mut h, &format!("{name}-things"));
-        for (i, kind) in [6, 3, 2, 5].into_iter().enumerate() {
-            let g = h.state_mut().hill.hill.as_mut().unwrap();
-            g.energy = 100.0;
-            (g.x, g.broken) = (0.0, 50);
-            let at = g.dist + 7.0;
-            g.things.retain(|t| (t.at - at).abs() > 4.0);
-            g.things.insert(0, hexagames::games::rules_hill::Thing { kind, x: -1.8, at, done: false, gone: false });
-            h.run_steps(1);
+            assert!(hill(&h).pieces.len() > 3 && hill(&h).broken > 0, "{}", b.name);
             shot(&mut h, &format!("{name}-{i}"));
-            h.run_steps(25);
         }
         h.key_up(Key::ArrowLeft);
         h.key_up(Key::ArrowRight);

@@ -2,7 +2,7 @@
 
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
-pub const SIZE: [usize; 2] = [2048, 1024];
+pub const SIZE: [usize; 2] = [2048, 1600];
 /// How bright the ground tiles are on average. Their colour comes from the corners of each piece of ground.
 pub const MEAN: f32 = 0.74;
 /// Pixels of the sky for each radian, and the line of the horizon in it.
@@ -33,6 +33,15 @@ pub const HAY_END: Place = [1250.0, 272.0, 128.0, 128.0];
 pub const PINE: [[Place; 2]; 2] = [[[0.0, 424.0, 300.0, 600.0], [1470.0, 424.0, 75.0, 150.0]], [[310.0, 424.0, 300.0, 600.0], [1555.0, 424.0, 75.0, 150.0]]];
 pub const LEAFY: [Place; 2] = [[620.0, 424.0, 480.0, 600.0], [1640.0, 424.0, 120.0, 150.0]];
 pub const BUSH: [[Place; 2]; 2] = [[[1110.0, 424.0, 340.0, 260.0], [1470.0, 584.0, 85.0, 65.0]], [[1110.0, 694.0, 340.0, 260.0], [1565.0, 584.0, 85.0, 65.0]]];
+/// The grounds of the other biomes, near and far.
+pub const SAND: [Place; 2] = [[8.0, 1040.0, 256.0, 256.0], [8.0, 1320.0, 128.0, 128.0]];
+pub const SNOW: [Place; 2] = [[280.0, 1040.0, 256.0, 256.0], [152.0, 1320.0, 128.0, 128.0]];
+pub const ASH: [Place; 2] = [[552.0, 1040.0, 256.0, 256.0], [296.0, 1320.0, 128.0, 128.0]];
+pub const PALM: [Place; 2] = [[830.0, 1036.0, 300.0, 480.0], [1425.0, 1346.0, 75.0, 120.0]];
+pub const SNOW_PINE: [Place; 2] = [[1140.0, 1036.0, 150.0, 300.0], [1140.0, 1346.0, 75.0, 150.0]];
+pub const AUTUMN: [Place; 2] = [[1300.0, 1036.0, 240.0, 300.0], [1300.0, 1346.0, 120.0, 150.0]];
+pub const DEAD: [Place; 2] = [[1550.0, 1036.0, 240.0, 400.0], [1550.0, 1440.0, 60.0, 100.0]];
+pub const CACTUS: [Place; 2] = [[1800.0, 1036.0, 200.0, 300.0], [1800.0, 1346.0, 50.0, 75.0]];
 
 pub fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
@@ -349,6 +358,121 @@ impl Canvas {
             self.smaller(b, small);
         }
     }
+    /// Changes the colours of a picture: what it is now, from left to right and from above, all from 0 to 1.
+    fn paint(&mut self, b: Place, f: impl Fn(Rgb, f32, f32) -> Rgb) {
+        for y in 0..b[3] as usize {
+            for x in 0..b[2] as usize {
+                let p = &mut self.px[(y + b[1] as usize) * self.w + x + b[0] as usize];
+                let a = p[3];
+                if a > 0.0 {
+                    let c = f([p[0] / a, p[1] / a, p[2] / a], x as f32 / b[2], y as f32 / b[3]);
+                    (0..3).for_each(|i| p[i] = c[i].clamp(0.0, 1.0) * a);
+                }
+            }
+        }
+    }
+    /// What the other biomes need.
+    fn biomes(&mut self) {
+        self.fill(SAND[0], |x, y| {
+            let n = fbm(x / 64.0, y / 64.0, 4, 4, 200);
+            // Ripples from the wind, which come back at the edges of the tile.
+            let wave = ((y / 256.0 * 13.0 + (x / 256.0 * std::f32::consts::TAU).sin() * 0.25 + n * 1.5) * std::f32::consts::TAU).sin();
+            (times([1.0, 0.97, 0.9], 0.58 + n * 0.3 + wave * 0.05 + hash(x as i32, y as i32, 201) * 0.09), 1.0)
+        });
+        self.fill(SNOW[0], |x, y| {
+            let n = fbm(x / 64.0, y / 64.0, 4, 5, 210);
+            let glint = (hash(x as i32, y as i32, 211) - 0.97).max(0.0) * 8.0;
+            (times([0.95, 0.98, 1.0], 0.62 + n * 0.3 + glint), 1.0)
+        });
+        self.fill(ASH[0], |x, y| {
+            let n = fbm(x / 32.0, y / 32.0, 8, 5, 220);
+            let crack = (fbm(x / 64.0, y / 64.0, 4, 4, 230) - 0.5).abs();
+            let hot = smooth(0.016, 0.0, crack) * smooth(0.45, 0.6, fbm(x / 64.0, y / 64.0, 4, 2, 240));
+            let k = (0.16 + n * 0.3 + hash(x as i32, y as i32, 221) * 0.05) * (1.0 - smooth(0.04, 0.0, crack) * 0.5);
+            (blend(times([1.0, 0.95, 0.93], k), [1.0, 0.46, 0.1], hot), 1.0)
+        });
+        for t in [SAND, SNOW, ASH] {
+            if t != ASH {
+                self.even(t[0]);
+            }
+            self.smaller(t[0], t[1]);
+            self.rim(t[0]);
+            self.rim(t[1]);
+        }
+
+        self.smaller(LEAFY[0], AUTUMN[0]);
+        self.paint(AUTUMN[0], |c, x, y| {
+            let k = noise(x * 7.0, y * 8.0, 0, 250);
+            let leaf = blend([1.75, 0.62, 0.3], [1.9, 1.15, 0.35], k);
+            if c[1] > c[0] * 1.02 || y < 0.7 { [0, 1, 2].map(|i| c[1] * leaf[i]) } else { c }
+        });
+        self.smaller(PINE[0][0], SNOW_PINE[0]);
+        self.paint(SNOW_PINE[0], |c, x, y| {
+            let light = (c[0] + c[1] + c[2]) / 3.0;
+            let snow = smooth(0.13, 0.3, light + (noise(x * 16.0, y * 34.0, 0, 260) - 0.5) * 0.2);
+            blend(times(c, 0.85), times([0.9, 0.95, 1.0], 0.62 + light), snow)
+        });
+
+        let mut d = Dice(400_000);
+        // A palm: a bent stem with rings, and long leaves that hang down.
+        let (b, top) = (PALM[0], [162.0, 150.0]);
+        for s in 0..170 {
+            let t = s as f32 / 170.0;
+            let (x, y) = (140.0 + t * t * 22.0, 476.0 - t * 326.0);
+            let ring = 0.62 + 0.38 * ((s % 7) as f32 / 7.0);
+            self.dab(b, false, [x, y], 11.0 - t * 4.5, times([0.5, 0.41, 0.3], ring), 1.0);
+            self.dab(b, false, [x - 4.0, y], 4.0 - t * 1.5, times([0.72, 0.6, 0.45], ring), 0.6);
+        }
+        for s in 0..17 {
+            let a = (s as f32 * 0.618).fract() * 2.0 - 1.0;
+            let (long, rise) = (118.0 + d.roll() * 22.0, 30.0 + d.roll() * 75.0);
+            let light = 0.5 + s as f32 / 17.0 * 0.5;
+            let spot = |t: f32| [top[0] + a * long * t, top[1] - rise * t * 2.2 + (rise * 2.0 + 60.0 + a.abs() * 20.0) * t * t];
+            for k in 0..46 {
+                let t = (k as f32 + 1.0) / 46.0;
+                let at = spot(t);
+                let leaf = 34.0 * (1.0 - (t * 2.0 - 0.9).powi(2) * 0.7).max(0.15);
+                for dir in [-1.0f32, 1.0] {
+                    let c = blend([0.24, 0.42, 0.14], [0.56, 0.7, 0.26], d.roll() * light);
+                    self.stroke(b, false, at, [at[0] + dir * leaf * 0.5 + a * 8.0, at[1] + leaf * (0.5 + d.roll() * 0.4)], 1.7, times(c, light), 0.95);
+                }
+            }
+        }
+        // A cactus with two arms, and its ribs.
+        let b = CACTUS[0];
+        for (from, to, r) in [([100.0, 296.0], [100.0, 34.0], 27.0f32), ([42.0, 170.0], [42.0, 92.0], 16.0), ([44.0, 172.0], [96.0, 184.0], 15.0), ([158.0, 138.0], [158.0, 66.0], 15.0), ([104.0, 152.0], [156.0, 140.0], 14.0)] {
+            let n = 90;
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                let at = [mix(from[0], to[0], t), mix(from[1], to[1], t)];
+                let flat = (from[0] - to[0]).abs() > 20.0;
+                for k in -12..=12 {
+                    let q = k as f32 / 12.0;
+                    let round = (1.0 - q * q).max(0.0).sqrt();
+                    let rib = 0.72 + 0.28 * (q.asin() * 8.0).cos();
+                    let light = (0.62 - q * 0.42) * rib * (0.9 + d.roll() * 0.2);
+                    let p = if flat { [at[0], at[1] + q * r] } else { [at[0] + q * r, at[1] - round * r * 0.5] };
+                    self.dab(b, false, p, 1.6, times([0.5, 0.76, 0.4], light), 1.0);
+                }
+            }
+        }
+        // A burnt tree: branches that split again and again.
+        let b = DEAD[0];
+        let mut next = vec![([120.0f32, 398.0f32], 0.0f32, 118.0f32, 11.0f32)];
+        while let Some((at, lean, long, thick)) = next.pop() {
+            let to = [at[0] + lean.sin() * long, at[1] - lean.cos() * long];
+            self.stroke(b, false, at, to, thick, [0.15, 0.125, 0.115], 1.0);
+            self.stroke(b, false, [at[0] - thick * 0.4, at[1]], [to[0] - thick * 0.2, to[1]], thick * 0.35, [0.36, 0.31, 0.28], 0.8);
+            if thick > 1.5 {
+                for side in [-1.0f32, 1.0] {
+                    next.push((to, (lean + side * (0.25 + d.roll() * 0.4)).clamp(-1.5, 1.5), long * (0.62 + d.roll() * 0.16), thick * 0.56));
+                }
+            }
+        }
+        for [b, small] in [AUTUMN, SNOW_PINE, PALM, CACTUS, DEAD] {
+            self.smaller(b, small);
+        }
+    }
     fn image(self) -> ColorImage {
         let bytes: Vec<u8> = self.px.iter().flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect();
         ColorImage::from_rgba_premultiplied([self.w, self.px.len() / self.w], &bytes)
@@ -412,6 +536,7 @@ pub fn pictures() -> [ColorImage; 2] {
     c.ground();
     c.materials();
     c.plants();
+    c.biomes();
     [c.image(), sky()]
 }
 pub fn load(ctx: &Context) -> [TextureHandle; 2] {

@@ -1,5 +1,5 @@
-use super::hill_view::{Bit, Eye, Look, View};
-use super::rules_hill::{Event, FULL, Hill, KINDS, STEP, WIDE};
+use super::hill_view::{Bit, Eye, View};
+use super::rules_hill::{BIOMES, Event, Hill, KINDS, LARGE, STEP, WIDE, reach, takes};
 use super::rules_small::Dir;
 use crate::theme;
 use crate::ui::{Cx, Heard, LOSE, Play, Swipe, bold, direction, status};
@@ -45,20 +45,12 @@ impl HillGame {
                 let k = &KINDS[kind];
                 let mut f = || cx.rng.below(1000) as f32 / 500.0 - 1.0;
                 let speed = self.hill.as_ref().map_or(15.0, |h| h.speed);
-                let chunks = if cx.moving { 7 + k.energy as usize / 2 } else { 0 };
-                for _ in 0..chunks {
-                    let go = [f() * 5.0, 4.0 + f() * 3.0, speed * (1.15 + f() * 0.4)];
-                    self.bits.push(Bit { x: x + f() * k.half, up: 0.2 + (f() + 1.0) * k.high * 0.35, at: at + 0.8, go, big: (0.1 + (f() + 1.0) * 0.1) * if k.size > 0 { 1.5 } else { 1.0 }, age: 0.0, look: Look::Chunk(kind) });
+                let clouds = if cx.moving { 3 + (k.half * 3.0) as usize } else { 0 };
+                for _ in 0..clouds {
+                    self.bits.push(Bit { x: x + f() * k.half, up: 0.3 + f() * 0.3, at: at + 0.5, go: [f() * 2.0, 1.2, speed * (0.7 + f() * 0.2)], big: 0.9 + f() * 0.3 + k.half * 0.4, age: 0.0 });
                 }
-                for _ in 0..chunks / 2 {
-                    self.bits.push(Bit { x: x + f() * k.half, up: 0.3 + f() * 0.3, at: at + 0.5, go: [f() * 2.0, 1.2, speed * (0.7 + f() * 0.2)], big: 0.9 + f() * 0.3 + k.half * 0.4, age: 0.0, look: Look::Dust });
-                }
-                if matches!(kind, 0 | 4) {
-                    let side = if x > self.hill.as_ref().map_or(0.0, |h| h.x) { 1.0 } else { -1.0 };
-                    self.bits.push(Bit { x, up: 0.0, at: at + 1.0, go: [side * 2.0, 3.0, speed * 1.05], big: 1.0, age: 0.0, look: Look::Plant(kind, side) });
-                }
-                self.shake = self.shake.max(if k.size > 0 { 0.25 } else { 0.08 });
-                if matches!(kind, 1 | 5 | 7) { "knock" } else { "crack" }
+                self.shake = self.shake.max(if k.need > 0.9 { 0.25 } else { 0.06 });
+                if matches!(kind, 1 | 5 | 7 | 11 | 12 | 13) { "knock" } else { "crack" }
             }
             Event::Bump { x } => {
                 self.words.push(word("Too big!".into(), x, false));
@@ -66,8 +58,12 @@ impl HillGame {
                 "thud"
             }
             Event::Grew(n) => {
-                self.words.push(word(format!("Bigger! Now you can break a {}", KINDS[4 + n].name), 0.0, true));
+                self.words.push(word(format!("Now you can break {}", KINDS[n].name), 0.0, true));
                 "coin"
+            }
+            Event::Biome(n) => {
+                self.words.push(word(BIOMES[n].name.into(), 0.0, true));
+                "click"
             }
             Event::Jump => "click",
             Event::Land => {
@@ -85,7 +81,7 @@ impl HillGame {
         let Some(h) = self.hill.as_ref().filter(|_| cx.moving) else { return };
         for _ in 0..n {
             let mut f = || cx.rng.below(1000) as f32 / 500.0 - 1.0;
-            self.bits.push(Bit { x: h.x + f() * h.radius() * 0.8, up: 0.1, at: h.dist - 0.4, go: [f() * 1.2, 0.9 + f() * 0.4, h.speed * 0.45], big: 0.5 + f() * 0.2, age: 0.35, look: Look::Dust });
+            self.bits.push(Bit { x: h.x + f() * h.radius * 0.8, up: 0.1, at: h.dist - 0.4, go: [f() * 1.2, 0.9 + f() * 0.4, h.speed * 0.45], big: (0.5 + f() * 0.2) * (h.radius / 0.7).sqrt(), age: 0.35 });
         }
     }
 
@@ -199,8 +195,8 @@ impl Play for HillGame {
 impl HillGame {
     /// What is written over the picture.
     fn signs(&self, paint: &Painter, r: Rect, eye: &Eye, h: &Hill, cx: &Cx) {
-        let size = h.size();
-        for t in h.things.iter().rev().filter(|t| !t.done && KINDS[t.kind].size > size && t.at > h.dist && t.at < h.dist + 65.0) {
+        let size = reach(h.energy);
+        for t in h.things.iter().rev().filter(|t| !t.gone && KINDS[t.kind].need > size && t.at > h.dist && t.at < h.dist + 65.0) {
             if let Some((p, s)) = eye.spot(t.x, KINDS[t.kind].high, t.at) {
                 // It stays readable from far away.
                 let b = (s * 0.3).clamp(7.0, 15.0);
@@ -222,22 +218,25 @@ impl HillGame {
 
         // Energy.
         let bar = Rect::from_min_size(r.min + vec2(12.0, 12.0), vec2((r.width() - 24.0).min(340.0), 18.0));
-        let part = h.energy / FULL;
+        // How much is missing for the next large thing.
+        let next = LARGE.iter().find(|k| KINDS[**k].need > size);
+        let part = next.map_or(1.0, |k| h.energy / takes(*k)).clamp(0.0, 1.0);
         paint.rect_filled(bar, 9.0, Color32::from_black_alpha(150));
         if part > 0.0 {
-            let c = theme::HILL_WARN.lerp_to_gamma(theme::HILL_ENERGY, (part * 2.0).min(1.0));
+            let c = theme::HILL_WARN.lerp_to_gamma(theme::HILL_ENERGY, (h.energy / 60.0).min(1.0));
             paint.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * part).max(18.0), 18.0)), 9.0, c);
         }
-        if part < 0.25 && !h.over && (cx.now * 4.0) as i64 % 2 == 0 {
+        if h.energy < 35.0 && !h.over && (cx.now * 4.0) as i64 % 2 == 0 {
             paint.rect_stroke(bar, 9.0, Stroke::new(2.0, Color32::WHITE), StrokeKind::Outside);
         }
-        text(paint, bar.center(), "Energy", FontId::proportional(13.0), 1.0);
+        let what = next.map(|k| format!(", {} at {:.0}", KINDS[*k].name, takes(*k).ceil())).unwrap_or_default();
+        text(paint, bar.center(), &format!("Energy {:.0}{what}", h.energy.ceil()), FontId::proportional(13.0), 1.0);
         if h.row >= 5 {
             text(paint, pos2(bar.left() + 42.0, bar.bottom() + 16.0), &format!("Points x{}", (1 + h.row / 5).min(5)), bold(16.0), 1.0);
         }
         if h.dist == 0.0 {
             let font = bold((r.width() / 20.0).clamp(14.0, 22.0));
-            for (i, t) in ["Knock things down for energy.", "Jump or go around what has a red sign.", "Jump: Space, or flick up"].iter().enumerate() {
+            for (i, t) in ["Energy is size: knock things down to grow.", "Go around what has a red sign.", "Jump: Space, or flick up"].iter().enumerate() {
                 text(paint, pos2(r.center().x, r.top() + r.height() * 0.42 + i as f32 * font.size * 1.5), t, font.clone(), 1.0);
             }
         }
