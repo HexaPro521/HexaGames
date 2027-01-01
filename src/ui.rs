@@ -1,7 +1,7 @@
 //! The window: the list of games, the bar above each of them, and what is saved.
 
 use crate::art::{self, Art};
-use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, quick::{LampGame, SlideGame, TubeGame}, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
+use crate::games::{blocks::BlocksGame, cards::Cards, chess::Chess, four::FourGame, hill::HillGame, mahjong::{self, Mahjong}, mines::Mines, picture::PictureGame, quick::{LampGame, SlideGame, TubeGame}, rules_small::Dir, snake::SnakeGame, sudoku::Sudoku, tiles::TileGame, word::{WordGame, today}};
 use crate::rng::Rng;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2};
 use hexa_ui::{GAMES, Palette};
@@ -16,6 +16,7 @@ pub enum Game {
     Mines,
     Tiles,
     Snake,
+    Hill,
     Four,
     Blocks,
     Word,
@@ -25,7 +26,7 @@ pub enum Game {
     Sliding,
     Lamps,
 }
-pub const ALL: [(Game, &str, &str); 14] = [
+pub const ALL: [(Game, &str, &str); 15] = [
     (Game::Chess, "Chess", "Against the computer or a friend"),
     (Game::Four, "Four in a row", "Drop discs, block the other side"),
     (Game::Solitaire, "Solitaire", "The classic with seven columns"),
@@ -39,6 +40,7 @@ pub const ALL: [(Game, &str, &str); 14] = [
     (Game::Lamps, "Lamps", "Switch them all off"),
     (Game::Tiles, "2048", "Join equal tiles"),
     (Game::Blocks, "Blocks", "Fill whole rows before they pile up"),
+    (Game::Hill, "Rolling rock", "Knock things down on the way"),
     (Game::Snake, "Snake", "Eat, grow, do not bite yourself"),
 ];
 
@@ -134,6 +136,7 @@ pub struct Cx<'a> {
     pub rng: &'a mut Rng,
     pub stats: &'a mut Stats,
     pub moving: bool,
+    pub sound: bool,
     pub now: f64,
 }
 /// What there is to hear in a game: a sound is made when one of these changes.
@@ -260,6 +263,7 @@ pub struct Games {
     pub save: Save,
     pub page: Option<Game>,
     pub snake: SnakeGame,
+    pub hill: HillGame,
     pub rng: Rng,
     art: Art,
     write: Option<Box<dyn Fn(&str)>>,
@@ -291,7 +295,7 @@ impl Games {
         save.tubes = save.tubes.filter(TubeGame::whole);
         save.sliding = save.sliding.filter(|s| s.tiles.whole());
         save.lamps = save.lamps.filter(|l| l.lamps.whole());
-        Games { save, page: None, snake: SnakeGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, narrow: false, said: None }
+        Games { save, page: None, snake: SnakeGame::default(), hill: HillGame::default(), rng, art: Art::new(ctx), write, stored: String::new(), check_at: 0.0, theme: None, narrow: false, said: None }
     }
     pub fn open(&mut self, g: Game) {
         let (s, r) = (&mut self.save, &mut self.rng);
@@ -334,6 +338,7 @@ impl Games {
                 s.lamps.get_or_insert_with(|| LampGame::new(r, 5));
             }
             Game::Snake => self.snake.pause(),
+            Game::Hill => self.hill.pause(),
         }
         self.page = Some(g);
     }
@@ -385,7 +390,7 @@ impl Games {
         let page = self.page;
         {
             let Save { settings, stats, chess, cards, sudoku, mines, tiles, four, blocks, word, picture, mahjong, tubes, sliding, lamps } = &mut self.save;
-            let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, moving, now };
+            let mut cx = Cx { p, art: &self.art, rng: &mut self.rng, stats, moving, sound: settings.sound, now };
             let mut game: Option<&mut dyn Play> = match page {
                 None => None,
                 Some(Game::Chess) => chess.as_mut().map(|g| g as _),
@@ -402,6 +407,7 @@ impl Games {
                 Some(Game::Sliding) => sliding.as_mut().map(|g| g as _),
                 Some(Game::Lamps) => lamps.as_mut().map(|g| g as _),
                 Some(Game::Snake) => Some(&mut self.snake as _),
+                Some(Game::Hill) => Some(&mut self.hill as _),
             };
             let before = game.as_ref().map(|g| g.heard());
             Panel::top("top").frame(Frame::new().inner_margin(Margin::symmetric(16, 10)).fill(p.panel)).show(ui, |ui| {
@@ -473,6 +479,7 @@ impl Games {
             Game::Sliding => (s.sliding.as_ref().is_some_and(SlideGame::going), wins("sliding-won")),
             Game::Lamps => (s.lamps.as_ref().is_some_and(LampGame::going), wins("lamps-won")),
             Game::Snake => (false, best("snake")),
+            Game::Hill => (self.hill.hill.as_ref().is_some_and(|h| h.dist > 0.0 && !h.over), best("hill")),
         };
         if going { ("Continue".into(), true) } else { (t, false) }
     }
@@ -593,6 +600,13 @@ fn picture(paint: &egui::Painter, a: &Art, g: Game, r: Rect, p: &Palette) {
                     let on = row >> x & 1 == 1;
                     cell(1.0 + x as f32 * 2.05, 1.0 + y as f32 * 2.05, 1.8, 1.8, if on { c } else { c.gamma_multiply(0.25) });
                 }
+            }
+        }
+        Game::Hill => {
+            paint.add(egui::Shape::convex_polygon([(0.5, 5.5), (11.5, 11.0), (0.5, 11.0)].map(|(x, y)| r.min + vec2(x, y) * u).to_vec(), c.gamma_multiply(0.35), Stroke::NONE));
+            paint.circle_filled(r.min + vec2(5.6, 4.9) * u, u * 2.7, c);
+            for (x, y, d) in [(4.7, 4.2, 0.6), (6.6, 5.4, 0.75), (5.2, 6.3, 0.4)] {
+                paint.circle_filled(r.min + vec2(x, y) * u, u * d, p.panel.gamma_multiply(0.45));
             }
         }
         Game::Snake => {

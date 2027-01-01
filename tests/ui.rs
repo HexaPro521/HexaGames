@@ -282,6 +282,67 @@ fn tiles_and_snake() {
 }
 
 #[test]
+fn a_rock_rolls_down() {
+    for (size, name) in [((960.0, 760.0), "hill"), ((390.0, 844.0), "hill-phone")] {
+        let (mut h, _) = start_with(None, size);
+        h.state_mut().save.settings.motion = Some(true);
+        h.state_mut().open(Game::Hill);
+        h.run_steps(5);
+        assert!(!h.state().hill.on && h.state().hill.hill.as_ref().unwrap().dist == 0.0);
+        let hill = |h: &H| h.state().hill.hill.clone().unwrap();
+        // Keys: hold to steer, Space to jump, P to pause.
+        h.key_down(Key::ArrowRight);
+        h.run_steps(8);
+        assert!(h.state().hill.on && hill(&h).x > 1.0);
+        h.key_up(Key::ArrowRight);
+        h.key_press(Key::Space);
+        h.run_steps(3);
+        assert!(hill(&h).up > 0.5);
+        h.key_press(Key::P);
+        h.run_steps(3);
+        let d = hill(&h).dist;
+        h.run_steps(5);
+        assert!(!h.state().hill.on && hill(&h).dist == d);
+        // A finger on the left goes on and steers there.
+        let r = h.get_by_label_contains("Rolling rock, ").rect();
+        let at = r.left_center() + vec2(r.width() * 0.2, 0.0);
+        h.event(eframe::egui::Event::PointerMoved(at));
+        h.event(eframe::egui::Event::PointerButton { pos: at, button: eframe::egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        h.run_steps(14);
+        assert!(h.state().hill.on && hill(&h).x < -1.5, "{}", hill(&h).x);
+        h.event(eframe::egui::Event::PointerButton { pos: at, button: eframe::egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        // On until things break, then a picture of it.
+        let mut n = 0;
+        while hill(&h).broken < 4 && n < 300 && !hill(&h).over {
+            let (x, next) = (hill(&h).x, hill(&h).things.iter().find(|t| !t.done && t.at > hill(&h).dist + 2.0).unwrap().x);
+            for (k, on) in [(Key::ArrowLeft, next < x - 0.5), (Key::ArrowRight, next > x + 0.5)] {
+                if on { h.key_down(k) } else { h.key_up(k) }
+            }
+            h.step();
+            n += 1;
+        }
+        assert!(hill(&h).broken >= 4, "{} after {n}", hill(&h).broken);
+        shot(&mut h, name);
+        {
+            let g = h.state_mut().hill.hill.as_mut().unwrap();
+            for (i, t) in g.things.iter_mut().filter(|t| t.at > g.dist + 5.0).enumerate() {
+                (t.kind, t.x) = ([7, 0, 6, 1, 5, 3, 2, 4][i % 8], [-3.2, 3.5, 2.6, -1.0, 0.6, -3.8, 3.0, -4.0][i % 8]);
+            }
+        }
+        h.step();
+        shot(&mut h, &format!("{name}-things"));
+        h.key_up(Key::ArrowLeft);
+        h.key_up(Key::ArrowRight);
+        h.state_mut().hill.hill.as_mut().unwrap().energy = 0.5;
+        h.run_steps(12);
+        assert!(hill(&h).over && h.state().said == Some("lose") && h.state().save.stats.get("hill") > 20);
+        click(&mut h, "Play again");
+        h.run_steps(2);
+        assert!(!hill(&h).over && hill(&h).score == 0);
+    }
+}
+
+#[test]
 fn blocks_fall_and_are_kept() {
     let (mut h, saved) = start_with(None, (960.0, 760.0));
     h.get_by_label("Blocks").scroll_to_me();
@@ -357,7 +418,7 @@ fn small_and_light() {
     h.state_mut().save.settings.dark = Some(false);
     h.run_steps(3);
     shot(&mut h, "small-list");
-    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word, Game::Picture, Game::Tubes, Game::Sliding, Game::Lamps] {
+    for g in [Game::Chess, Game::Solitaire, Game::Sudoku, Game::Mines, Game::Tiles, Game::Snake, Game::Four, Game::Blocks, Game::Word, Game::Picture, Game::Tubes, Game::Sliding, Game::Lamps, Game::Hill] {
         h.state_mut().open(g);
         h.run_steps(3);
         shot(&mut h, &format!("small-{g:?}"));
