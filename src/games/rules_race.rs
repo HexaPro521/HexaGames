@@ -18,7 +18,7 @@ const FALL: f32 = 18.0;
 /// What the player has chosen for a race.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Setup {
-    /// 0 to 2.
+    /// 0 to 3.
     pub hard: usize,
     pub laps: u32,
     pub bots: usize,
@@ -29,6 +29,10 @@ pub struct Setup {
     pub pads: bool,
     /// Hard hits throw the cars over.
     pub crash: bool,
+    /// Who crashes is out of the race.
+    pub once: bool,
+    /// Crashed cars spin and slide, and take others with them, but do not turn over.
+    pub slide: bool,
     pub rain: bool,
     /// The other way round.
     pub back: bool,
@@ -38,7 +42,7 @@ pub struct Setup {
 }
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { hard: 1, laps: 3, bots: 5, drift: true, things: false, pads: true, crash: true, rain: false, back: false, car: 0, paint: 0 }
+        Setup { hard: 1, laps: 3, bots: 5, drift: true, things: false, pads: true, crash: true, once: false, slide: false, rain: false, back: false, car: 0, paint: 0 }
     }
 }
 /// What a kind of car does better or worse than the first one.
@@ -286,6 +290,12 @@ pub struct Car {
     /// Seconds until it drives again after a crash, and until it can crash again.
     pub wreck: f32,
     safe: f32,
+    /// When it crashes, it slides and does not turn over.
+    pub flat: bool,
+    /// Who threw it over, or began the chain of cars that hit it.
+    pub by: Option<usize>,
+    /// When it crashed out of the race.
+    pub out: Option<f32>,
     /// How fast it turns, and how much it still slides after a drift.
     rate: f32,
     loose: f32,
@@ -323,6 +333,22 @@ impl Car {
     pub fn climbs(&self) -> f32 {
         self.rise
     }
+    /// It slides after a crash.
+    pub fn slides(&self) -> bool {
+        self.flat && self.wreck > 0.0
+    }
+    /// It is out, and no longer on the road.
+    pub fn gone(&self) -> bool {
+        self.out.is_some() && self.wreck <= 0.0
+    }
+    /// The first one has the most.
+    fn worth(&self) -> f32 {
+        match (self.end, self.out) {
+            (Some(t), _) => 1e6 - t,
+            (_, Some(t)) => t - 1e6,
+            _ => self.done,
+        }
+    }
     /// 0, or which boost the drift has earned so far.
     pub fn earned(&self) -> usize {
         CHARGE.iter().filter(|c| self.held >= **c).count()
@@ -342,6 +368,14 @@ impl Car {
             return false;
         }
         let (f, r) = (dot(n, self.front()), dot(n, right(self.front())));
+        self.by = None;
+        (self.drift, self.held, self.boost, self.pace) = (0.0, 0.0, 0.0, self.pace * 0.4);
+        if self.flat {
+            let way = if self.spin.abs() > 0.3 { self.spin.signum() } else if r.abs() > 0.05 { -r.signum() } else { self.side.signum() };
+            self.spin = way * (4.5 + power.min(26.0) * 0.15);
+            (self.roll, self.wreck) = (0.0, 1.7);
+            return true;
+        }
         self.over = f.abs() > 0.8;
         // Away from what it hit: over its side, or over its nose when it was from behind or ahead.
         let way = if self.over { 1.0 } else { -r.signum() };
@@ -349,7 +383,6 @@ impl Car {
         self.rise = 4.4 + power.min(26.0) * 0.16;
         self.air = Some(0.0);
         self.wreck = 1.1;
-        (self.drift, self.held, self.boost, self.pace) = (0.0, 0.0, 0.0, self.pace * 0.4);
         true
     }
 
@@ -400,9 +433,9 @@ impl Car {
             // It slides on, comes back onto its wheels, and turns to the road again.
             use std::f32::consts::TAU;
             self.wreck -= STEP;
-            self.go = self.go.map(|g| g * (1.0 - 1.5 * STEP));
+            self.go = self.go.map(|g| g * (1.0 - if self.flat { 0.6 } else { 1.5 } * STEP));
             self.tumble += ((self.tumble / TAU).round() * TAU - self.tumble) * 0.11;
-            self.spin *= 1.0 - 4.0 * STEP;
+            self.spin *= 1.0 - if self.flat && self.wreck > 0.6 { 0.9 } else if self.flat { 9.0 } else { 4.0 } * STEP;
             self.yaw = wrap(self.yaw + self.spin * STEP);
             if self.wreck < 0.6 {
                 let road = t.dir[self.next];
@@ -412,7 +445,7 @@ impl Car {
                 (self.wreck, self.tumble, self.spin, self.safe) = (0.0, 0.0, 0.0, 2.0);
                 let f = self.front();
                 // Who was fast is not quite standing now.
-                let v = len(self.go).max(7.0);
+                let v = (len(self.go) * if self.flat { 0.6 } else { 1.0 }).max(7.0);
                 self.go = [f[0] * v, f[1] * v];
             }
             self.at = [self.at[0] + self.go[0] * STEP, self.at[1] + self.go[1] * STEP];
@@ -561,6 +594,8 @@ pub enum Event {
     /// The player's car turned over, or threw over another one.
     Crash,
     Takedown(usize),
+    /// Crashed out of the race, in this place.
+    Out(usize),
     /// Something on the road was knocked over.
     Knock(Kind),
     Lap(u32),
@@ -632,7 +667,7 @@ impl Race {
             map.grip = (map.grip * 0.8).max(0.52);
         }
         let track = Track::new(&map);
-        let setup = Setup { car: setup.car.min(MAKES.len() - 1), hard: setup.hard.min(2), laps: setup.laps.clamp(1, LAPS), bots: setup.bots.min(BOTS), ..setup };
+        let setup = Setup { car: setup.car.min(MAKES.len() - 1), hard: setup.hard.min(3), once: setup.once && setup.crash, slide: setup.slide && setup.crash, laps: setup.laps.clamp(1, LAPS), bots: setup.bots.min(BOTS), ..setup };
         let count = setup.bots + 1;
         // Two side by side, or three when there are many.
         let wide = if count > 12 { 3 } else { 2 };
@@ -651,7 +686,7 @@ impl Race {
                 let r = right(d);
                 let at = [p[0] + r[0] * side, p[1] + r[1] * side];
                 let next = (s.rem_euclid(all) / track.gap) as usize % track.at.len();
-                Car { at, yaw: d[0].atan2(d[1]), next, done: s, side, up: floor(&ramps, all, s, side).0, make: if i == 0 { setup.car } else { 0 }, ..Car::default() }
+                Car { at, yaw: d[0].atan2(d[1]), next, done: s, side, up: floor(&ramps, all, s, side).0, make: if i == 0 { setup.car } else { 0 }, flat: setup.slide, ..Car::default() }
             })
             .collect();
         let things = if setup.things { things(&track, &map, &ramps, &pads, 20.0 + count as f32 * apart) } else { vec![] };
@@ -666,18 +701,20 @@ impl Race {
     }
     /// The place of a car, from 1.
     pub fn rank(&self, i: usize) -> usize {
-        let key = |c: &Car| c.end.map_or(c.done, |t| 1e6 - t);
-        1 + self.cars.iter().enumerate().filter(|(k, c)| *k != i && key(c) > key(&self.cars[i])).count()
+        1 + self.cars.iter().enumerate().filter(|(k, c)| *k != i && c.worth() > self.cars[i].worth()).count()
     }
 
     /// All cars from the first to the last.
     pub fn order(&self) -> Vec<usize> {
-        let key = |c: &Car| c.end.map_or(c.done, |t| 1e6 - t);
         let mut all: Vec<usize> = (0..self.cars.len()).collect();
-        all.sort_by(|a, b| key(&self.cars[*b]).total_cmp(&key(&self.cars[*a])));
+        all.sort_by(|a, b| self.cars[*b].worth().total_cmp(&self.cars[*a].worth()));
         all
     }
 
+    /// How good a robot is, from 0 to 3.
+    fn grade(&self, i: usize) -> usize {
+        if i == 0 { 2 } else { self.setup.hard }
+    }
     /// What a robot does with a car.
     pub fn robot(&self, i: usize) -> Drive {
         let (c, t, l) = (&self.cars[i], &self.track, &self.map);
@@ -708,11 +745,12 @@ impl Race {
         let to = minus([p[0] + r[0] * lane, p[1] + r[1] * lane], c.at);
         let off = wrap(to[0].atan2(to[1]) - c.yaw);
         // As fast as the curves ahead allow.
+        let best = self.grade(i) == 3;
         let hold = 0.55 + 0.45 * l.grip;
         let most = (0..34)
             .map(|k| {
                 let b = t.bend[(c.next + k) % t.at.len()].abs().max(0.001);
-                let there = 1.12 * hold / b;
+                let there = if best { 1.2 } else { 1.12 } * hold / b;
                 (there * there + 2.0 * 17.0 * (k as f32 * t.gap - 4.0).max(0.0)).sqrt()
             })
             .fold(f32::MAX, f32::min);
@@ -728,7 +766,7 @@ impl Race {
             for (i, c) in self.cars.iter_mut().enumerate() {
                 let d = minus(x.at, c.at);
                 // Who was thrown over flies and slides past.
-                if heavy && c.wreck > 0.0 || d[0].abs() > reach || d[1].abs() > reach || c.up > x.up + 1.1 || x.up > c.up + 1.3 {
+                if c.gone() || heavy && c.wreck > 0.0 && !c.flat || d[0].abs() > reach || d[1].abs() > reach || c.up > x.up + 1.1 || x.up > c.up + 1.3 {
                     continue;
                 }
                 let far = len(d).max(0.01);
@@ -748,8 +786,10 @@ impl Race {
                         c.struck_from(n, to);
                         if to > 15.0 && c.crash(n, to) {
                             // Over the boulder, and on.
-                            c.go = go.map(|g| g * 0.45);
-                            c.up = c.up.max(0.9);
+                            if !c.flat {
+                                c.go = go.map(|g| g * 0.45);
+                                c.up = c.up.max(0.9);
+                            }
                             wreck = true;
                             if i == 0 {
                                 said.push(Event::Crash);
@@ -817,12 +857,17 @@ impl Race {
         let l = &self.map;
         let lead = self.cars[0].done;
         for i in 0..self.cars.len() {
+            if self.cars[i].gone() {
+                continue;
+            }
             let mine = i == 0 && self.place.is_none();
             let mut d = if mine { *d } else { self.robot(i) };
             d.drift &= self.setup.drift;
             // Robots wait a little for who is behind, and try harder when they are behind themselves.
             let gap = ((lead - self.cars[i].done) / 120.0).clamp(-1.0, 1.0);
-            let best = if i == 0 { 1.0 } else { [0.74, 0.86, 0.96][self.setup.hard] * (1.012 - 0.072 * (i - 1) as f32 / (self.cars.len() - 2).max(1) as f32) + gap * 0.05 };
+            // The best ones wait for nobody.
+            let gap = if self.setup.hard == 3 { gap.max(0.0) } else { gap };
+            let best = if i == 0 { 1.0 } else { [0.74, 0.86, 0.96, 1.06][self.setup.hard] * (1.012 - 0.072 * (i - 1) as f32 / (self.cars.len() - 2).max(1) as f32) + gap * 0.05 };
             let c = &mut self.cars[i];
             let (drift, earned, air) = (c.drift, c.earned(), c.air);
             let hit = c.step(&d, l, &self.track, &self.ramps, best);
@@ -872,12 +917,26 @@ impl Race {
             let (a, b) = self.cars.split_at_mut(i);
             for (k, p) in a.iter_mut().enumerate() {
                 let q = &mut b[0];
+                if p.gone() || q.gone() {
+                    continue;
+                }
                 let d = minus(q.at, p.at);
                 if d[0].abs() > 2.5 || (p.up - q.up).abs() > 1.3 {
                     continue;
                 }
                 let far = len(d).max(0.01);
                 let n = [d[0] / far, d[1] / far];
+                if far < 2.5 {
+                    let back = [-n[0], -n[1]];
+                    let hit = if let Some(to) = caught(q, p, k, n) { Some((k, &*p, to)) } else { caught(p, q, i, back).map(|to| (i, &*q, to)) };
+                    if let Some((car, c, power)) = hit {
+                        self.bumps.push(Bump { car, at: c.at, go: c.go, up: c.up, power, wreck: true });
+                        if self.place.is_none() {
+                            said.extend((car == 0).then_some(Event::Crash));
+                            said.extend((c.by == Some(0)).then_some(Event::Takedown(car)));
+                        }
+                    }
+                }
                 let mut firm = false;
                 if k == 0 && far < 2.5 && q.wreck <= 0.0 && q.safe <= 0.0 {
                     // Into the side of another one: who is faster shoves it away, and throws it over with a boost.
@@ -897,6 +956,9 @@ impl Race {
                         if self.setup.crash {
                             q.struck_from(back, power);
                             wreck = over && q.crash(back, power);
+                            if wreck {
+                                q.by = Some(k);
+                            }
                             if !wreck {
                                 q.spin += 2.4 * dot(n, right(q.front())).signum();
                             }
@@ -948,6 +1010,12 @@ impl Race {
                                 // Who rams is only thrown over by a very hard hit.
                                 qw = to > if first { need(false) } else { 22.0 } && q.crash(back, to);
                                 pw = to > if first { if k == 0 { 30.0 } else { 22.0 } } else { need(k == 0) } && p.crash(n, to);
+                                if qw {
+                                    q.by = first.then_some(k);
+                                }
+                                if pw {
+                                    p.by = (!first).then_some(i);
+                                }
                                 if qw && !pw {
                                     (p.go, p.spin) = was[0];
                                     (0..2).for_each(|j| q.go[j] += n[j] * to * 0.6 * (2.0 - b));
@@ -974,11 +1042,30 @@ impl Race {
             }
         }
         self.knock(&mut said);
+        if self.setup.once {
+            for c in self.cars.iter_mut().filter(|c| c.end.is_none()) {
+                if c.out.is_none() && c.wreck > 0.0 {
+                    c.out = Some(self.time);
+                }
+                if c.gone() {
+                    (c.go, c.spin) = ([0.0; 2], 0.0);
+                }
+            }
+            if self.place.is_none() && self.cars[0].gone() {
+                let p = self.rank(0);
+                self.place = Some(p);
+                said.push(Event::Out(p));
+            } else if self.place.is_none() && self.cars.len() > 1 && self.cars[0].out.is_none() && self.cars[1..].iter().all(Car::gone) {
+                // The last one on the road.
+                self.place = Some(1);
+                said.push(Event::Finish(1));
+            }
+        }
         let all = self.track.long();
         for i in 0..self.cars.len() {
-            if self.cars[i].end.is_none() && self.cars[i].done >= all * self.setup.laps as f32 {
+            if self.cars[i].end.is_none() && self.cars[i].out.is_none() && self.cars[i].done >= all * self.setup.laps as f32 {
                 self.cars[i].end = Some(self.time);
-                if i == 0 {
+                if i == 0 && self.place.is_none() {
                     let p = self.rank(0);
                     self.place = Some(p);
                     said.push(Event::Finish(p));
@@ -996,6 +1083,20 @@ impl Race {
         }
         said
     }
+}
+
+/// A sliding car takes another one with it, but not the one that began it. `n`: from the other one towards it.
+fn caught(from: &Car, c: &mut Car, i: usize, n: At) -> Option<f32> {
+    let to = dot(minus(c.go, from.go), n);
+    if !from.slides() || c.wreck > 0.0 || c.safe > 0.0 || from.by == Some(i) || to < 2.0 {
+        return None;
+    }
+    let to = to.max(6.0);
+    c.struck_from(n, to);
+    c.crash(n, to).then(|| {
+        c.by = from.by;
+        to
+    })
 }
 
 #[cfg(test)]
@@ -1433,5 +1534,85 @@ mod tests {
             r.step(&gas);
         }
         assert!(r.cars[0].speed() < 20.0, "{}", r.cars[0].speed());
+    }
+
+    /// How much faster the best robots come round than the hard ones, on every kind of track.
+    #[test]
+    fn the_best_robots_are_the_fastest() {
+        for level in [0, 3, 6, 9, 12, 15, 18, 23] {
+            let t: Vec<f32> = [1, 2, 3].map(|hard| {
+                let mut r = Race::new(level, LEVELS[level].clone(), Setup { hard, bots: 3, laps: 1, ..Setup::default() });
+                // The player stays at the start, far away.
+                while r.cars[1].end.is_none() && r.time < 400.0 {
+                    r.step(&Drive::default());
+                    r.cars[0].done = r.cars[1].done.min(r.track.long() - 50.0);
+                }
+                r.time
+            }).to_vec();
+            println!("{level}: normal {:.1}, hard {:.1}, extreme {:.1} s", t[0], t[1], t[2]);
+            assert!(t[2] < t[1] * 0.97 && t[1] < t[0], "{level} {t:?}");
+        }
+    }
+    /// A row of cars: the first one that is hit slides into the next, and so on. Nobody turns over, and who began it drives on.
+    #[test]
+    fn slides_spread() {
+        let gas = Drive { gas: true, ..Drive::default() };
+        let mut r = Race::new(0, LEVELS[0].clone(), Setup { bots: 4, pads: false, slide: true, ..Setup::default() });
+        r.time = 1.0;
+        for i in 0..5 {
+            let s = 20.0 + [0.0, 6.0, 11.0, 16.0, 21.0][i];
+            let (p, d) = r.track.spot(s);
+            let v = if i == 0 { 38.0 } else { 14.0 };
+            r.cars[i] = Car { at: p, go: d.map(|d| d * v), yaw: d[0].atan2(d[1]), done: s, next: (s / r.track.gap) as usize, flat: true, boost: if i == 0 { 1.0 } else { 0.0 }, ..Car::default() };
+        }
+        let (mut down, mut spun, mut mine) = (0, 0f32, false);
+        for _ in 0..240 {
+            down += r.step(&gas).iter().filter(|e| matches!(e, Event::Takedown(_))).count();
+            mine |= r.cars[0].wreck > 0.0;
+            spun = r.cars.iter().map(|c| c.spin.abs()).fold(spun, f32::max);
+            assert!(r.cars.iter().all(|c| c.tumble == 0.0 && c.up < 2.0));
+        }
+        println!("{down} slid, turning by {spun}, {mine}, {:?}", r.cars.iter().map(|c| (c.done as i32, c.dents.iter().sum::<f32>(), c.safe)).collect::<Vec<_>>());
+        assert!(down >= 2 && !mine && spun > 3.0);
+        assert!(r.cars.iter().all(|c| c.wreck == 0.0 || c.slides()));
+        // They drive on afterwards.
+        (0..300).for_each(|_| drop(r.step(&gas)));
+        assert!(r.cars[1..].iter().any(|c| c.speed() > 15.0));
+    }
+    /// One crash and out: cars leave the road one after the other, and everybody has a place of their own.
+    #[test]
+    fn one_crash_and_out() {
+        for slide in [false, true] {
+            let (mut fewer, mut outs) = (0, 0);
+            for level in [0, 7, 11] {
+                let mut r = Race::new(level, LEVELS[level].clone(), Setup { bots: 40, hard: 3, things: true, once: true, slide, laps: 1, ..Setup::default() });
+                while !r.over() && r.time < 200.0 {
+                    let d = r.robot(0);
+                    for e in r.step(&d) {
+                        if let Event::Out(p) = e {
+                            outs += 1;
+                            assert!(p == r.rank(0) && r.cars[0].end.is_none() && p > r.cars.iter().filter(|c| c.out.is_none()).count());
+                        }
+                    }
+                }
+                fewer += r.cars.iter().filter(|c| c.gone()).count();
+                assert!(r.over() && r.cars.iter().all(|c| c.out.is_none() || c.end.is_none()));
+            }
+            println!("slide {slide}: {fewer} out in three races, the player {outs} times");
+            assert!(fewer > 3);
+        }
+        // The player is out, or alone on the road.
+        let mut r = Race::new(0, LEVELS[0].clone(), Setup { bots: 2, once: true, ..Setup::default() });
+        r.time = 1.0;
+        let mut a = r.clone();
+        a.cars[0].crash([1.0, 0.0], 20.0);
+        let said: Vec<_> = (0..300).flat_map(|_| a.step(&Drive::default())).collect();
+        assert!(said.contains(&Event::Out(3)) && a.place == Some(3) && a.cars[0].end.is_none(), "{said:?}");
+        (1..3).for_each(|i| assert!(r.cars[i].crash([1.0, 0.0], 20.0)));
+        let said: Vec<_> = (0..300).flat_map(|_| r.step(&Drive::default())).collect();
+        assert!(said.contains(&Event::Finish(1)) && r.cars[0].end.is_none(), "{said:?}");
+        // Without crashes, neither counts.
+        let r = Race::new(0, LEVELS[0].clone(), Setup { crash: false, once: true, slide: true, ..Setup::default() });
+        assert!(!r.setup.once && !r.setup.slide);
     }
 }

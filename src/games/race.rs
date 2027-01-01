@@ -10,7 +10,7 @@ use crate::ui::{Cx, Heard, Play, bold, direction, status};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Key, Modifiers, Painter, Pos2, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TouchId, TouchPhase, Ui, Vec2, WidgetInfo, pos2, vec2};
 use std::collections::BTreeMap;
 
-pub const HARD: [&str; 3] = ["Easy", "Medium", "Hard"];
+pub const HARD: [&str; 4] = ["Easy", "Medium", "Hard", "Extreme"];
 
 /// Hundredths of a second as minutes and seconds.
 pub fn clock(t: u32) -> String {
@@ -222,7 +222,8 @@ impl RaceGame {
                 self.word = word(if self.race.as_ref().is_some_and(|r| r.setup.laps == n) { "Last lap!".into() } else { format!("Lap {n}") });
                 "coin"
             }
-            Event::Finish(p) => {
+            Event::Finish(p) | Event::Out(p) => {
+                let out = matches!(e, Event::Out(_));
                 self.ended = cx.now;
                 self.word = None;
                 if let Some(r) = &self.race {
@@ -235,14 +236,18 @@ impl RaceGame {
                     let set = r.setup;
                     let (time, old) = (key(r.level, &set, "time"), cx.stats.get(&key(r.level, &set, "time")));
                     let mine = (r.time * 100.0) as u32;
-                    if (old == 0 || mine < old) && set.laps <= 5 && (2..=TAPE).contains(&self.tape.len()) {
+                    // Only who came to the end has a time.
+                    let through = r.cars[0].end.is_some();
+                    if through && (old == 0 || mine < old) && set.laps <= 5 && (2..=TAPE).contains(&self.tape.len()) {
                         if cx.ghosts.len() >= 40 && !cx.ghosts.contains_key(&time) {
                             cx.ghosts.pop_first();
                         }
                         cx.ghosts.insert(time.clone(), std::mem::take(&mut self.tape));
                     }
-                    least(time, mine, cx);
-                    least(key(r.level, &set, "lap"), (r.best.unwrap_or(r.time) * 100.0) as u32, cx);
+                    if through {
+                        least(time, mine, cx);
+                        least(key(r.level, &set, "lap"), (r.best.unwrap_or(r.time) * 100.0) as u32, cx);
+                    }
                     if set.bots > 0 {
                         least(key(r.level, &set, "place"), p as u32, cx);
                     }
@@ -261,7 +266,7 @@ impl RaceGame {
                         cx.stats.add("race-won");
                     }
                 }
-                if p <= 3 { "win" } else { "lose" }
+                if p <= 3 && !out { "win" } else { "lose" }
             }
         };
         if cx.sound {
@@ -289,7 +294,7 @@ impl RaceGame {
             let (f, q) = (c.front(), right(c.front()));
             let wheels = [-0.84f32, 0.84].map(|s| [c.at[0] - f[0] * 1.34 + q[0] * s, c.at[1] - f[1] * 1.34 + q[1] * s]);
             let road = c.side.abs() < l.half + 0.8 && c.up < 0.1;
-            let slides = c.drift != 0.0;
+            let slides = c.drift != 0.0 || c.slides();
             match self.sliding {
                 Some(old) if slides && road => {
                     if (old[0][0] - wheels[0][0]).hypot(old[0][1] - wheels[0][1]) > 0.9 {
@@ -322,7 +327,7 @@ impl RaceGame {
                     self.bits.push(Bit { at, go, age: n() * 0.25, size: 0.14 + n() * 0.14, own: [1.5, 0.95 + n() * 0.4, 0.35] });
                 }
             }
-            for w in r.cars.iter().filter(|w| (w.wreck > 0.0 || w.dents.iter().sum::<f32>() > 1.7) && (w.at[0] - c.at[0]).hypot(w.at[1] - c.at[1]) < 70.0) {
+            for w in r.cars.iter().filter(|w| !w.gone() && (w.wreck > 0.0 || w.dents.iter().sum::<f32>() > 1.7) && (w.at[0] - c.at[0]).hypot(w.at[1] - c.at[1]) < 70.0) {
                 if cx.moving && self.puffs.len() < 90 && cx.rng.below(if w.wreck > 0.0 { 5 } else { 14 }) == 0 {
                     let f = w.front();
                     let mut n = || cx.rng.below(1000) as f32 / 1000.0;
@@ -501,13 +506,15 @@ pub fn setup(cx: &Cx) -> Setup {
     let first = Setup::default();
     let get = |k: &str, or: u32| cx.stats.get(k).checked_sub(1).unwrap_or(or);
     Setup {
-        hard: get("race-hard", first.hard as u32).min(2) as usize,
+        hard: get("race-hard", first.hard as u32).min(3) as usize,
         laps: get("race-laps", first.laps).clamp(1, LAPS),
         bots: get("race-bots", first.bots as u32).min(BOTS as u32) as usize,
         drift: get("race-drifting", 1) == 1,
         things: get("race-things", 0) == 1,
         pads: get("race-pads", 1) == 1,
         crash: get("race-crash", 1) == 1,
+        once: get("race-once", 0) == 1,
+        slide: get("race-slide", 0) == 1,
         rain: get("race-rain", 0) == 1,
         back: get("race-back", 0) == 1,
         car: (get("race-car", 0) as usize).min(MAKES.len() - 1),
@@ -550,16 +557,22 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
             ui.checkbox(ghosts, "Ghost").on_hover_text("Your best run on this track drives along");
         };
         let third = |ui: &mut Ui, s: &mut Setup| ui.checkbox(&mut s.crash, "Crashes").on_hover_text("Hard hits throw cars over, and leave dents");
+        let fourth = |ui: &mut Ui, s: &mut Setup| {
+            ui.add_enabled(s.crash, egui::Checkbox::new(&mut s.once, "One crash and out")).on_hover_text("Who crashes is out of the race. The last one on the road wins");
+            ui.add_enabled(s.crash, egui::Checkbox::new(&mut s.slide, "Slide, no flips")).on_hover_text("Crashed cars spin and slide, and take every car they hit with them");
+        };
         if small {
             ui.horizontal(|ui| first(ui, &mut s));
             ui.horizontal(|ui| second(ui, &mut s, &mut ghosts));
             third(ui, &mut s);
+            ui.horizontal(|ui| fourth(ui, &mut s));
         } else {
             ui.horizontal(|ui| {
                 first(ui, &mut s);
                 third(ui, &mut s);
                 second(ui, &mut s, &mut ghosts);
             });
+            ui.horizontal(|ui| fourth(ui, &mut s));
         }
         cx.stats.set("race-noghost", !ghosts as u32);
         if hands::offered(small || ui.input(|i| i.has_touch_screen())) {
@@ -606,7 +619,7 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
         }
     });
     if s != old {
-        for (k, v) in [("race-hard", s.hard as u32), ("race-laps", s.laps), ("race-bots", s.bots as u32), ("race-drifting", s.drift as u32), ("race-things", s.things as u32), ("race-pads", s.pads as u32), ("race-crash", s.crash as u32), ("race-rain", s.rain as u32), ("race-back", s.back as u32), ("race-car", s.car as u32), ("race-paint", s.paint as u32)] {
+        for (k, v) in [("race-hard", s.hard as u32), ("race-laps", s.laps), ("race-bots", s.bots as u32), ("race-drifting", s.drift as u32), ("race-things", s.things as u32), ("race-pads", s.pads as u32), ("race-crash", s.crash as u32), ("race-once", s.once as u32), ("race-slide", s.slide as u32), ("race-rain", s.rain as u32), ("race-back", s.back as u32), ("race-car", s.car as u32), ("race-paint", s.paint as u32)] {
             cx.stats.set(k, v + 1);
         }
     }
@@ -696,6 +709,7 @@ impl Play for RaceGame {
             self.touch = true;
         }
         let line = match (race.place, self.on) {
+            (Some(p), _) if race.cars[0].end.is_none() => if race.cars[0].out.is_some() { format!("Crashed out, {} of {}", place(p), race.cars.len()) } else { "The last one on the road".into() },
             (Some(p), _) => format!("{} in {}, best lap {}", if set.bots > 0 { place(p) } else { "Finished".into() }, clock((race.cars[0].end.unwrap_or(0.0) * 100.0) as u32), clock((race.best.unwrap_or(0.0) * 100.0) as u32)),
             (_, true) => match &self.cup {
                 Some(c) => format!("{}, race {} of 4: {name}", CUPS[c.which], c.stage + 1),
@@ -834,7 +848,7 @@ impl RaceGame {
         let k = (b - 18.0) / box_.width().max(box_.height());
         let spot = |p: Pos2| mid + (p - box_.center()) * k;
         paint.add(Shape::closed_line(all.iter().step_by(4).map(|p| spot(*p)).collect(), Stroke::new(3.0, Color32::from_white_alpha(200))));
-        for (i, q) in race.cars.iter().enumerate().rev() {
+        for (i, q) in race.cars.iter().enumerate().rev().filter(|(i, q)| *i == 0 || !q.gone()) {
             let own = super::hill_view::color(paint_of(race, i), 1.0);
             let size = if i == 0 { 5.0 } else if race.cars.len() > 20 { 2.4 } else { 3.5 };
             paint.circle(spot(pos2(q.at[0], -q.at[1])), size, own, Stroke::new(if i > 0 && size < 3.0 { 0.0 } else { 1.0 }, Color32::WHITE));
@@ -867,7 +881,9 @@ impl RaceGame {
                 };
                 [first, "Hold Drift in a curve, then let go."]
             } else { ["Up: gas. Left and right: steer. Down: brake.", "Hold Space in a curve to drift, then let go for a boost."] };
-            if !race.setup.drift {
+            if race.setup.once {
+                lines[1] = "One crash, and you are out!";
+            } else if !race.setup.drift {
                 lines[1] = "";
             }
             let font = bold((r.width() / 27.0).clamp(12.0, 19.0));
@@ -884,13 +900,14 @@ impl RaceGame {
             };
             let title = match won {
                 Some(n) => format!("{}: {}", CUPS[self.cup.as_ref().map_or(0, |c| c.which)], place(n)),
+                None if c.out.is_some() => "You are out!".into(),
                 None if race.setup.bots > 0 => format!("{} place", place(p)),
                 None => "Finished".into(),
             };
             let size = (r.width() / if won.is_some() { 14.0 } else { 10.0 }).clamp(24.0, 52.0);
             text(paint, pos2(r.center().x, top), &title, bold(size), 1.0);
             let top = top + size * 0.5;
-            if cx.stats.get(&key(race.level, &race.setup, "time")) == (c.end.unwrap_or(0.0) * 100.0) as u32 {
+            if c.end.is_some() && cx.stats.get(&key(race.level, &race.setup, "time")) == (c.end.unwrap_or(0.0) * 100.0) as u32 {
                 text(paint, pos2(r.center().x, top + 20.0), "Your best time on this track", bold(16.0), 1.0);
             }
             // The first ones, and the player in any case.
@@ -916,6 +933,8 @@ impl RaceGame {
                     let last = match (&self.cup, race.cars[i].end) {
                         (Some(c), _) => format!("{} points", c.points[i]),
                         (_, Some(t)) => clock((t * 100.0) as u32),
+                        _ if race.cars[i].out.is_some() => "crashed out".into(),
+                        _ if i == 0 => "last one left".into(),
                         _ => "still driving".into(),
                     };
                     paint.text(pos2(board.right() - 14.0, y), Align2::RIGHT_CENTER, last, font, Color32::WHITE);

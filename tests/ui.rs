@@ -1195,3 +1195,49 @@ fn race_by_turning_the_phone() {
     shot(&mut h, "turn-gas-held");
     assert!(car(&h).1 > 8.0, "{:?}", car(&h));
 }
+
+/// The settings for crashes, and being out.
+#[test]
+fn race_out_and_slides() {
+    use hexagames::games::{rules_race::{Race, Setup}, rules_tracks::LEVELS};
+    for (size, name) in [((960.0, 760.0), "out"), ((390.0, 844.0), "out-phone")] {
+        let (mut h, _) = start_with(None, size);
+        h.state_mut().save.settings.motion = Some(true);
+        h.state_mut().open(Game::Race);
+        h.run_steps(3);
+        for l in ["Extreme", "One crash and out", "Slide, no flips"] {
+            click(&mut h, l);
+        }
+        shot(&mut h, &format!("{name}-settings"));
+        h.get_by_label("Track 1: Green ring").scroll_to_me();
+        h.run_steps(20);
+        click(&mut h, "Track 1: Green ring");
+        let set = h.state().race.race.as_ref().unwrap().setup;
+        assert!(set.hard == 3 && set.once && set.slide && h.state().save.stats.get("race-won") == 0);
+        shot(&mut h, &format!("{name}-start"));
+        // A pile of sliding cars, seen by the player.
+        let set = Setup { bots: 60, hard: 3, slide: true, once: true, ..Setup::default() };
+        let mut r = Race::new(7, LEVELS[7].clone(), set);
+        while r.time < 60.0 {
+            let d = r.robot(0);
+            r.step(&d);
+            let (c, f) = (&r.cars[0], r.cars[0].front());
+            let seen = r.cars.iter().filter(|o| o.slides() && (4.0..30.0).contains(&((o.at[0] - c.at[0]) * f[0] + (o.at[1] - c.at[1]) * f[1]))).count();
+            if seen > 1 && c.out.is_none() || r.over() { break }
+        }
+        h.state_mut().race.start(7, LEVELS[7].clone(), set);
+        h.state_mut().race.race = Some(r);
+        h.run_steps(3);
+        shot(&mut h, &format!("{name}-slide"));
+        // Out: no time is kept, and no race won.
+        let r = h.state_mut().race.race.as_mut().unwrap();
+        r.cars[0].wreck = 0.3;
+        for _ in 0..400 {
+            if !h.state().race.race.as_ref().unwrap().over() { h.step() }
+        }
+        h.run_steps(5);
+        shot(&mut h, &format!("{name}-over"));
+        assert!(h.query_by_label_contains("Crashed out").is_some());
+        assert!(h.state().save.stats.get("race-7-time") == 0 && h.state().save.stats.get("race-won") == 0);
+    }
+}
