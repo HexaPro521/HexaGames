@@ -1046,7 +1046,7 @@ fn race_crashes() {
         h.run_steps(3);
         shot(&mut h, &format!("{name}-settings"));
         // Crashes of many bots, seen from behind: just before them, and some moments of them.
-        for (k, level, bots, aim) in [(0, 0, 40, 0.15), (1, 7, 60, 0.45), (2, 3, 30, 0.9)] {
+        for (k, level, bots, aim) in [(0, 0, 40, 0.15), (1, 7, 60, 0.45), (2, 3, 90, 0.9)] {
             let set = Setup { bots, hard: 2, ..Setup::default() };
             h.state_mut().race.start(level, LEVELS[level].clone(), set);
             let mut r = Race::new(level, LEVELS[level].clone(), set);
@@ -1110,5 +1110,59 @@ fn race_crashes() {
         let c = h.state().race.race.clone().unwrap().cars[0].clone();
         assert!(c.wreck == 0.0 && c.tumble == 0.0 && c.dents.iter().any(|d| *d > 0.1), "{c:?}");
         shot(&mut h, &format!("{name}-dents"));
+    }
+}
+
+#[test]
+fn race_spins_around() {
+    use hexagames::games::{rules_race::{Race, Setup}, rules_tracks::LEVELS};
+    for (size, name) in [((960.0, 760.0), "spin"), ((390.0, 844.0), "spin-phone")] {
+        let (mut h, _) = start_with(None, size);
+        h.state_mut().open(Game::Race);
+        h.run_steps(3);
+        let set = Setup { bots: 40, ..Setup::default() };
+        h.state_mut().race.start(0, LEVELS[0].clone(), set);
+        let mut r = Race::new(0, LEVELS[0].clone(), set);
+        // In the middle of others.
+        let near = |r: &Race| r.cars[1..].iter().filter(|c| c.wreck == 0.0 && (c.at[0] - r.cars[0].at[0]).hypot(c.at[1] - r.cars[0].at[1]) < 3.4).count();
+        while r.time < 60.0 && !(r.time > 4.0 && near(&r) >= 1 && r.cars[0].wreck == 0.0) {
+            let d = r.robot(0);
+            r.step(&d);
+        }
+        h.state_mut().race.race = Some(r);
+        h.key_down(Key::ArrowUp);
+        h.run_steps(2);
+        let whirl = |h: &H| h.state().race.race.as_ref().unwrap().cars[0].whirl;
+        // Once is only braking.
+        h.key_down(Key::ArrowDown);
+        h.run_steps(3);
+        h.key_up(Key::ArrowDown);
+        h.run_steps(3);
+        assert!(whirl(&h) == 0.0);
+        h.key_down(Key::ArrowDown);
+        h.run_steps(3);
+        h.key_up(Key::ArrowDown);
+        assert!(whirl(&h) > 0.0);
+        for k in 0..3 {
+            h.run_steps(7);
+            shot(&mut h, &format!("{name}-{k}"));
+        }
+        h.run_steps(30);
+        h.key_up(Key::ArrowUp);
+        assert!(whirl(&h) == 0.0);
+        // Two short taps on the button, each within one picture.
+        h.run_steps(60);
+        // Where the button is, from how it is laid out.
+        let r = h.get_by_label_contains("Race on").rect();
+        let b = (r.width() * 0.095).clamp(30.0, 48.0);
+        let pos = pos2(r.right() - b * 1.4, r.bottom() - b * 3.95);
+        use eframe::egui::{Event, TouchDeviceId, TouchId, TouchPhase, pos2};
+        let finger = |h: &mut H, phase| h.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(7), phase, pos, force: None });
+        for _ in 0..2 {
+            finger(&mut h, TouchPhase::Start);
+            finger(&mut h, TouchPhase::End);
+            h.run_steps(4);
+        }
+        assert!(whirl(&h) > 0.0);
     }
 }

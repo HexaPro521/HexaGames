@@ -90,6 +90,12 @@ pub struct RaceGame {
     /// Fingers on the screen. Once there was one, the gas is always on.
     fingers: BTreeMap<u64, Pos2>,
     touch: bool,
+    /// Whether the key for the brake is held, when the brake was pressed last, and when twice in a row.
+    braked: bool,
+    first: f64,
+    twice: f64,
+    /// How much wider the view is, while a boost lasts.
+    wide: f32,
     view: Option<View>,
     /// The tracks as lines, for choosing one.
     maps: Vec<Vec<Vec2>>,
@@ -183,6 +189,10 @@ impl RaceGame {
             }
             Event::Jump => "jump",
             Event::Pad => "boost",
+            Event::Whirl => {
+                self.screech = 0.5;
+                "skid"
+            }
             Event::Crash => {
                 self.shake = 0.6;
                 self.word = word("Crash!".into());
@@ -741,8 +751,29 @@ impl Play for RaceGame {
                 let k = |a: Key, b: Key| i.key_down(a) || i.key_down(b);
                 let steer = (k(Key::ArrowRight, Key::D) || held[1]) as i32 - (k(Key::ArrowLeft, Key::A) || held[0]) as i32;
                 let brake = k(Key::ArrowDown, Key::S) || held[3];
-                Drive { gas: (self.touch || k(Key::ArrowUp, Key::W)) && !brake, brake, steer: steer as f32, drift: set.drift && (i.key_down(Key::Space) || held[2]), nitro: set.pads && (k(Key::N, Key::E) || i.modifiers.shift || held[4]) }
+                Drive { gas: (self.touch || k(Key::ArrowUp, Key::W)) && !brake, brake, steer: steer as f32, drift: set.drift && (i.key_down(Key::Space) || held[2]), nitro: set.pads && (k(Key::N, Key::E) || i.modifiers.shift || held[4]), whirl: false }
             });
+            // Twice on the brake: once around. Presses are counted, so that very short ones are not missed.
+            let on = |p: Pos2| pads.held(&BTreeMap::from([(0, p)]))[3];
+            let key = ui.input(|i| i.key_down(Key::ArrowDown) || i.key_down(Key::S));
+            let presses = (key && !self.braked) as usize + ui.input(|i| {
+                let touched = i.events.iter().any(|e| matches!(e, egui::Event::Touch { .. }));
+                let press = |e: &&egui::Event| match e {
+                    egui::Event::Touch { phase: TouchPhase::Start, pos, .. } => on(*pos),
+                    egui::Event::PointerButton { pos, pressed: true, .. } => !touched && on(*pos),
+                    _ => false,
+                };
+                i.events.iter().filter(press).count()
+            });
+            self.braked = key;
+            for _ in 0..presses {
+                if cx.now - self.first < 0.45 {
+                    (self.twice, self.first) = (cx.now, 0.0);
+                } else {
+                    self.first = cx.now;
+                }
+            }
+            let d = Drive { whirl: self.twice > 0.0 && cx.now - self.twice < 0.15, ..d };
             if ui.input(|i| i.key_down(Key::ArrowUp) || i.key_down(Key::W)) {
                 // Whoever takes the keys drives with them alone.
                 self.touch = false;
@@ -756,7 +787,11 @@ impl Play for RaceGame {
             shake = vec2(t.sin(), (t * 1.3).cos()) * self.shake * r.height() * 0.03;
         }
         let view = self.view.get_or_insert_with(|| View::new(ui.ctx()));
-        let eye = View::eye(race, r, self.yaw, shake);
+        // With a boost everything rushes past.
+        let want = if cx.moving && race.cars[0].boost > 0.0 { 1.0 } else { 0.0 };
+        self.wide += (want - self.wide) * 0.1;
+        let mut eye = View::eye(race, r, self.yaw, shake);
+        eye.zoom *= 1.0 - 0.2 * self.wide;
         let paint = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let run = cx.ghosts.get(&key(level, &set, "time")).filter(|_| cx.stats.get("race-noghost") == 0 && !over);
         let ghost = run.and_then(|g| ghost(g, race.time));
@@ -843,7 +878,7 @@ impl RaceGame {
             text(paint, pos2(r.center().x, r.top() + r.height() * 0.34), w, bold((r.width() / 11.0).clamp(28.0, 54.0)), ((1.1 - age) * 4.0).clamp(0.0, 1.0));
         }
         if race.time < 0.5 && race.time > -COUNT - 1.0 {
-            let mut lines = if self.touch || small { ["The gas is always on.", "Hold Drift in a curve, then let go."] } else { ["Up: gas. Left and right: steer. Down: brake.", "Hold Space in a curve to drift, then let go for a boost."] };
+            let mut lines = if self.touch || small { ["The gas is always on.", "Hold Drift in a curve, then let go.", "Brake twice: spin around."] } else { ["Up: gas. Left and right: steer. Down: brake.", "Hold Space in a curve to drift, then let go for a boost.", "Down twice: spin around and throw others over."] };
             if !race.setup.drift {
                 lines[1] = "";
             }

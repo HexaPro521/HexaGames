@@ -942,7 +942,8 @@ impl View {
     fn car(&self, draw: &mut Draw, c: &Car, paint: Rgb, l: &Level, a: f32) {
         let eye = draw.eye;
         let foot = V(c.at[0], height(l, c.at[0], c.at[1]) + c.up, c.at[1]);
-        let f = c.front();
+        let yaw = c.facing();
+        let f = [yaw.sin(), yaw.cos()];
         // On a ramp and in the air the nose goes up, then down.
         let nose = (c.climbs() / c.speed().abs().max(12.0)).clamp(-0.35, 0.35);
         let mut up = (normal(l, c.at[0], c.at[1]) - V(f[0], 0.0, f[1]) * if c.wreck > 0.0 { 0.0 } else { nose }).unit();

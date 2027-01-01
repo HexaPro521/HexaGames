@@ -247,6 +247,8 @@ pub struct Drive {
     pub steer: f32,
     pub drift: bool,
     pub nitro: bool,
+    /// Once around itself, throwing over who is near.
+    pub whirl: bool,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Car {
@@ -284,6 +286,10 @@ pub struct Car {
     /// Seconds until it drives again after a crash, and until it can crash again.
     pub wreck: f32,
     safe: f32,
+    /// Seconds left of turning once around itself, which way, and until it can do so again.
+    pub whirl: f32,
+    way: f32,
+    rest: f32,
     /// How hard it met the rail in this step.
     struck: f32,
     /// Dents before, behind, left and right, up to 1.
@@ -301,6 +307,10 @@ pub struct Bump {
 }
 /// Full, the nitro lasts for so many seconds.
 const NITRO: f32 = 2.6;
+/// So long a whirl takes, how soon the next one can follow, and how far it reaches.
+const WHIRL: [f32; 3] = [0.6, 1.3, 3.7];
+/// How much faster a boost makes a car, and how hard it pushes.
+const KICK: [f32; 2] = [24.0, 52.0];
 impl Car {
     pub fn front(&self) -> At {
         [self.yaw.sin(), self.yaw.cos()]
@@ -321,6 +331,11 @@ impl Car {
         CHARGE.iter().filter(|c| self.held >= **c).count()
     }
 
+    /// Where its nose points while it whirls around. It drives on as before.
+    pub fn facing(&self) -> f32 {
+        let k = self.whirl / WHIRL[0];
+        self.yaw - self.way * std::f32::consts::TAU * k * k * (3.0 - 2.0 * k)
+    }
     /// Something hits it from the direction `n` with a speed.
     fn struck_from(&mut self, n: At, power: f32) {
         let (f, r) = (dot(n, self.front()), dot(n, right(self.front())));
@@ -342,7 +357,7 @@ impl Car {
         self.rise = 4.4 + power.min(26.0) * 0.16;
         self.air = Some(0.0);
         self.wreck = 1.1;
-        (self.drift, self.held, self.boost) = (0.0, 0.0, 0.0);
+        (self.drift, self.held, self.boost, self.whirl) = (0.0, 0.0, 0.0, 0.0);
         true
     }
 
@@ -436,9 +451,9 @@ impl Car {
         }
         self.boost = (self.boost - STEP).max(0.0);
         let push = if self.boost > 0.0 { 1.0 } else { 0.0 };
-        let top = if off { m.off } else { TOP * best * m.top * if self.drift != 0.0 { 0.9 } else { 1.0 } } + push * 11.0;
+        let top = if off { m.off } else { TOP * best * m.top * if self.drift != 0.0 { 0.9 } else { 1.0 } } + push * KICK[0];
         if d.gas {
-            ahead += (15.0 * m.push + push * 22.0) * (1.0 - ahead / top).clamp(-1.0, 1.0) * STEP;
+            ahead += (15.0 * m.push + push * KICK[1]) * (1.0 - ahead / top).clamp(-1.0, 1.0) * STEP;
         } else {
             ahead -= ahead * 0.35 * STEP;
         }
@@ -538,6 +553,8 @@ pub enum Event {
     /// The player's car turned over, or threw over another one.
     Crash,
     Takedown(usize),
+    /// The player's car whirls around.
+    Whirl,
     /// Something on the road was knocked over.
     Knock(Kind),
     Lap(u32),
@@ -694,7 +711,7 @@ impl Race {
             })
             .fold(f32::MAX, f32::min);
         let nitro = most > 46.0 && off.abs() < 0.15 && c.nitro > if c.boost > 0.0 { 0.0 } else { 0.45 };
-        Drive { gas: v < most, brake: v > most + 3.0, steer: (off * 2.6).clamp(-1.0, 1.0), drift: false, nitro }
+        Drive { gas: v < most, brake: v > most + 3.0, steer: (off * 2.6).clamp(-1.0, 1.0), drift: false, nitro, whirl: false }
     }
 
     /// Cars against the things on the road, and how those fly and roll.
@@ -803,6 +820,15 @@ impl Race {
             let gap = ((lead - self.cars[i].done) / 120.0).clamp(-1.0, 1.0);
             let best = if i == 0 { 1.0 } else { [0.74, 0.86, 0.96][self.setup.hard] * (1.012 - 0.072 * (i - 1) as f32 / (self.cars.len() - 2).max(1) as f32) + gap * 0.05 };
             let c = &mut self.cars[i];
+            c.whirl = (c.whirl - STEP).max(0.0);
+            c.rest = (c.rest - STEP).max(0.0);
+            if d.whirl && c.rest <= 0.0 && c.wreck <= 0.0 && c.speed() > 5.0 {
+                (c.whirl, c.rest) = (WHIRL[0], WHIRL[1]);
+                c.way = if d.steer != 0.0 { d.steer.signum() } else { 1.0 };
+                if mine {
+                    said.push(Event::Whirl);
+                }
+            }
             let (drift, earned, air) = (c.drift, c.earned(), c.air);
             let hit = c.step(&d, l, &self.track, &self.ramps, best);
             // A long jump ends with a little boost.
@@ -863,12 +889,45 @@ impl Race {
             for (k, p) in a.iter_mut().enumerate() {
                 let q = &mut b[0];
                 let d = minus(q.at, p.at);
-                if d[0].abs() > 2.5 || (p.up - q.up).abs() > 1.3 {
+                // A whirling car reaches farther.
+                let wide = if p.whirl > 0.0 { WHIRL[2] } else { 2.5 };
+                if d[0].abs() > wide || (p.up - q.up).abs() > 1.3 {
                     continue;
                 }
                 let far = len(d).max(0.01);
+                let n = [d[0] / far, d[1] / far];
+                if k == 0 && far < wide && q.wreck <= 0.0 && q.safe <= 0.0 {
+                    // Into the side of another one: who is faster shoves it away, and throws it over with a boost.
+                    let beside = dot(n, right(p.front())).abs() > 0.6;
+                    let more = p.speed() - q.speed();
+                    let to = dot(minus(p.go, q.go), n);
+                    let side = far < 2.5 && beside && to > 0.4 && p.wreck <= 0.0 && (p.boost > 0.0 || more > 2.0);
+                    if p.whirl > 0.0 || side {
+                        let over = self.setup.crash && (p.whirl > 0.0 || p.boost > 0.0 || more > 10.0);
+                        let power = if over { 13.0 } else { 6.0 + more.clamp(0.0, 10.0) * 0.5 };
+                        let go = (power - dot(minus(q.go, p.go), n)).max(0.0);
+                        (0..2).for_each(|j| q.go[j] += n[j] * go);
+                        let at = [(p.at[0] + q.at[0]) / 2.0, (p.at[1] + q.at[1]) / 2.0];
+                        let back = [-n[0], -n[1]];
+                        let mut wreck = false;
+                        if self.setup.crash {
+                            q.struck_from(back, power);
+                            wreck = over && q.crash(back, power);
+                            if !wreck {
+                                q.spin += 2.4 * dot(n, right(q.front())).signum();
+                            }
+                        }
+                        q.safe = q.safe.max(0.5);
+                        self.bumps.push(Bump { car: i, at, go: q.go, up: q.up, power, wreck });
+                        if self.place.is_none() {
+                            said.push(if wreck { Event::Takedown(i) } else { Event::Hit });
+                        }
+                        if wreck {
+                            p.nitro = (p.nitro + 0.4).min(1.0);
+                        }
+                    }
+                }
                 if far < 2.5 {
-                    let n = [d[0] / far, d[1] / far];
                     let gap = (2.5 - far) / 2.0;
                     for j in 0..2 {
                         p.at[j] -= n[j] * gap;
@@ -890,7 +949,12 @@ impl Race {
                             let (mut pw, mut qw) = (false, false);
                             if self.setup.crash {
                                 let ram = if first { p.boost } else { q.boost } > 0.0;
-                                let need = |player: bool| if player { 15.0 } else if ram { 7.5 } else { 13.0 };
+                                // The player throws others over more easily than they do.
+                                let need = |player: bool| match (player, k == 0 && first) {
+                                    (true, _) => 15.0,
+                                    (_, true) => if ram { 4.5 } else { 9.0 },
+                                    _ => if ram { 7.5 } else { 13.0 },
+                                };
                                 if p.wreck <= 0.0 {
                                     p.struck_from(n, to);
                                 }
@@ -899,7 +963,7 @@ impl Race {
                                 }
                                 // Who rams is only thrown over by a very hard hit.
                                 qw = to > if first { need(false) } else { 22.0 } && q.crash(back, to);
-                                pw = to > if first { 22.0 } else { need(k == 0) } && p.crash(n, to);
+                                pw = p.whirl <= 0.0 && to > if first { if k == 0 { 30.0 } else { 22.0 } } else { need(k == 0) } && p.crash(n, to);
                                 if k == 0 && self.place.is_none() {
                                     if pw {
                                         said.push(Event::Crash);
@@ -1080,7 +1144,7 @@ mod tests {
     fn hits_turn_and_throw_cars() {
         let gas = Drive { gas: true, ..Drive::default() };
         // A push from behind, a little to the side: both turn, nobody flies.
-        let mut r = two(34.0, 24.0, 1.3);
+        let mut r = two(32.0, 24.0, 1.1);
         let mut most = [0f32; 2];
         for _ in 0..45 {
             r.step(&gas);
@@ -1092,16 +1156,20 @@ mod tests {
         let mut r = two(42.0, 30.0, 0.4);
         r.cars[0].boost = 2.0;
         let (mut said, mut high, mut turned, mut down, mut pieces) = (vec![], 0f32, 0f32, 0.0, 0);
-        for _ in 0..360 {
-            said.extend(r.step(&gas));
+        for k in 0..360 {
+            let now = r.step(&gas);
+            // Later, nobody steers.
+            if k < 60 {
+                said.extend(now);
+                pieces += r.bumps.iter().filter(|b| b.wreck).count();
+            }
             let c = &r.cars[1];
             (high, turned) = (high.max(c.up), turned.max(c.tumble.abs()));
-            pieces += r.bumps.iter().filter(|b| b.wreck).count();
             if c.wreck > 0.0 {
                 down += STEP;
             }
         }
-        println!("thrown {high} m high, turned over by {turned}, {down} s");
+        println!("{said:?} {pieces} thrown {high} m high, turned over by {turned}, {down} s");
         assert!(said.contains(&Event::Takedown(1)) && !said.contains(&Event::Crash) && r.cars[0].nitro > 0.3 && pieces == 1);
         assert!((0.8..4.0).contains(&high) && turned > 4.0 && (1.0..3.5).contains(&down));
         let c = &r.cars[1];
@@ -1113,6 +1181,52 @@ mod tests {
         r.cars[0].boost = 2.0;
         (0..120).for_each(|_| assert!(!r.step(&gas).iter().any(|e| matches!(e, Event::Takedown(_)))));
         assert!(r.cars.iter().all(|c| c.tumble == 0.0 && c.dents == [0.0; 4]));
+    }
+    /// The second car right beside the first one, and the first steering into it.
+    fn beside(v: f32, w: f32, boost: f32, whirl: bool, crash: bool) -> (Race, Vec<Event>, f32) {
+        let mut r = two(v, w, 0.0);
+        r.setup.crash = crash;
+        let d = r.track.spot(30.0).1;
+        let q = right(d);
+        r.cars[1].at = [r.cars[0].at[0] + q[0] * 2.9 + d[0] * 0.5, r.cars[0].at[1] + q[1] * 2.9 + d[1] * 0.5];
+        (r.cars[1].done, r.cars[1].side, r.cars[1].next) = (30.5, 2.9, r.cars[0].next);
+        r.cars[0].boost = boost;
+        let (mut said, mut away) = (vec![], 0f32);
+        for k in 0..50 {
+            said.extend(r.step(&Drive { gas: true, steer: if whirl || k > 12 { 0.0 } else { 1.0 }, whirl: whirl && k == 0, ..Drive::default() }));
+            away = away.max(dot(r.cars[1].go, q));
+        }
+        (r, said, away)
+    }
+    #[test]
+    fn the_faster_one_shoves_others_aside() {
+        let down = Event::Takedown(1);
+        let (_, said, slow) = beside(30.0, 31.0, 0.0, false, true);
+        assert!(!said.contains(&down));
+        let (r, said, fast) = beside(34.0, 29.0, 0.0, false, true);
+        assert!(!said.contains(&down) && r.cars[1].dents.iter().sum::<f32>() > 0.0, "{said:?}");
+        let (r, said, boost) = beside(34.0, 31.0, 1.5, false, true);
+        assert!(said.contains(&down) && r.cars[0].wreck == 0.0 && r.cars[1].wreck > 0.0, "{said:?}");
+        let (r, _, gentle) = beside(34.0, 31.0, 1.5, false, false);
+        println!("to the side: slower {slow}, faster {fast}, with a boost {boost}, without crashes {gentle}");
+        assert!(fast > slow + 2.0 && boost > fast && gentle > 4.0 && r.cars[1].wreck == 0.0);
+    }
+    #[test]
+    fn a_whirl_throws_over_who_is_near() {
+        let (r, said, _) = beside(30.0, 30.0, 0.0, true, true);
+        assert!(said.iter().filter(|e| **e == Event::Whirl).count() == 1 && said.contains(&Event::Takedown(1)), "{said:?}");
+        assert!(r.cars[0].wreck == 0.0 && r.cars[0].whirl == 0.0 && (r.cars[0].facing() - r.cars[0].yaw).abs() < 0.001 && r.cars[0].speed() > 28.0);
+        // Only once in a while, and all the way around.
+        let mut r = two(30.0, 0.0, 0.0);
+        r.cars.truncate(1);
+        let (mut n, mut turned, mut old) = (0, 0.0, r.cars[0].facing());
+        for _ in 0..60 {
+            n += r.step(&Drive { gas: true, whirl: true, ..Drive::default() }).contains(&Event::Whirl) as i32;
+            let now = r.cars[0].facing();
+            turned += wrap(now - old);
+            old = now;
+        }
+        assert!(n == 1 && (turned.abs() - std::f32::consts::TAU).abs() < 0.3, "{n} {turned}");
     }
     #[test]
     fn the_rail_and_boulders_throw_over() {
@@ -1150,7 +1264,7 @@ mod tests {
         };
         let (a, b) = (run(true), run(false));
         println!("with nitro {a:?}, without {b:?}");
-        assert!(a.0 > b.0 + 8.0 && a.1 < 0.5 && b.1 == 1.0);
+        assert!(a.0 > b.0 + 13.0 && a.1 < 0.5 && b.1 == 1.0);
     }
     #[test]
     fn a_strip_gives_a_boost() {
