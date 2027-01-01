@@ -700,8 +700,18 @@ fn a_race_with_drifts() {
         assert!(race(&h).level == 0 && race(&h).setup.hard == 2);
         h.run_steps(2);
         shot(&mut h, &format!("{name}-start"));
+        // Room for a long curve, with nobody in the way.
+        let alone = |h: &mut H| {
+            let r = h.state_mut().race.race.as_mut().unwrap();
+            r.cars.truncate(1);
+            r.ramps.clear();
+            let (p, d) = r.track.spot(r.cars[0].done);
+            let c = &mut r.cars[0];
+            c.at = [p[0] - d[1] * 5.0, p[1] + d[0] * 5.0];
+            (c.go, c.yaw, c.nitro) = ([d[0] * 24.0, d[1] * 24.0], d[0].atan2(d[1]) - 0.6, 0.3);
+        };
         if name == "race" {
-            // Keys: gas, then a drift with Space.
+            // Keys: gas, then a long curve, which becomes a drift, and nitro with Space.
             h.key_down(Key::ArrowUp);
             let mut n = 0;
             while race(&h).time < 3.0 && n < 400 {
@@ -709,16 +719,27 @@ fn a_race_with_drifts() {
                 n += 1;
             }
             assert!(race(&h).cars[0].speed() > 15.0, "{}", race(&h).cars[0].speed());
+            alone(&mut h);
             h.key_down(Key::ArrowRight);
+            h.run_steps(3);
+            assert!(race(&h).cars[0].drift == 0.0);
+            for _ in 0..90 {
+                if race(&h).cars[0].drift == 1.0 && race(&h).cars[0].slip() > 0.1 {
+                    break;
+                }
+                h.step();
+            }
+            assert!(race(&h).cars[0].drift == 1.0 && race(&h).cars[0].slip() > 0.1, "{:?}", race(&h).cars[0]);
+            let tank = race(&h).cars[0].nitro;
             h.key_down(Key::Space);
-            h.run_steps(14);
-            assert!(race(&h).cars[0].drift == 1.0 && race(&h).cars[0].slip() > 0.1);
+            h.run_steps(3);
+            assert!(tank > 0.0 && race(&h).cars[0].nitro < tank && race(&h).cars[0].boost > 0.0);
             shot(&mut h, "race-drift");
             for k in [Key::ArrowRight, Key::Space, Key::ArrowUp] {
                 h.key_up(k);
             }
         } else {
-            // Fingers: the gas is always on, one steers and the other drifts.
+            // Fingers: the gas is always on, one steers and the other holds the nitro.
             let r = h.get_by_label_contains("Race on").rect();
             let touch = |h: &mut H, id: u64, phase, pos| h.event(eframe::egui::Event::Touch { device_id: eframe::egui::TouchDeviceId(1), id: eframe::egui::TouchId(id), phase, pos, force: None });
             use eframe::egui::TouchPhase::{End, Start};
@@ -730,10 +751,16 @@ fn a_race_with_drifts() {
             }
             assert!(race(&h).cars[0].speed() > 15.0, "{}", race(&h).cars[0].speed());
             let b = r.width() * 0.095;
+            alone(&mut h);
             touch(&mut h, 2, Start, r.left_bottom() + vec2(b * 3.6, -b * 1.4));
             touch(&mut h, 3, Start, r.right_bottom() - vec2(b * 1.5, b * 1.4));
-            h.run_steps(14);
-            assert!(race(&h).cars[0].drift == 1.0);
+            for _ in 0..90 {
+                if race(&h).cars[0].drift == 1.0 && race(&h).cars[0].slip() > 0.1 {
+                    break;
+                }
+                h.step();
+            }
+            assert!(race(&h).cars[0].drift == 1.0 && race(&h).cars[0].boost > 0.0, "{:?}", race(&h).cars[0]);
             shot(&mut h, "race-phone-drift");
             (1..4).for_each(|i| touch(&mut h, i, End, r.center()));
         }
@@ -1152,6 +1179,11 @@ fn race_spins_around() {
         assert!(whirl(&h) == 0.0);
         // Two short taps on the button, each within one picture.
         h.run_steps(60);
+        let r = h.state_mut().race.race.as_mut().unwrap();
+        r.cars.truncate(1);
+        let (p, d) = r.track.spot(r.cars[0].done);
+        let c = &mut r.cars[0];
+        (c.at, c.go, c.wreck) = (p, [d[0] * 20.0, d[1] * 20.0], 0.0);
         // Where the button is, from how it is laid out.
         let r = h.get_by_label_contains("Race on").rect();
         let b = (r.width() * 0.095).clamp(30.0, 48.0);

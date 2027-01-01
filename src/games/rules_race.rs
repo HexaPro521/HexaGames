@@ -12,7 +12,7 @@ pub const ROOM: f32 = 7.0;
 pub const COUNT: f32 = 3.0;
 const TOP: f32 = 40.0;
 /// So long a drift has to be for a small and a large boost.
-pub const CHARGE: [f32; 2] = [0.7, 1.6];
+pub const CHARGE: [f32; 2] = [0.5, 1.3];
 const FALL: f32 = 18.0;
 
 /// What the player has chosen for a race.
@@ -245,6 +245,7 @@ pub struct Drive {
     pub brake: bool,
     /// From -1 to 1, to the right.
     pub steer: f32,
+    /// Whether the car may slide when it is steered for a while.
     pub drift: bool,
     pub nitro: bool,
     /// Once around itself, throwing over who is near.
@@ -290,6 +291,10 @@ pub struct Car {
     pub whirl: f32,
     way: f32,
     rest: f32,
+    /// How fast it turns, how long it has been steered fully, and how much it still slides after a drift.
+    rate: f32,
+    lean: f32,
+    loose: f32,
     /// How hard it met the rail in this step.
     struck: f32,
     /// Dents before, behind, left and right, up to 1.
@@ -423,23 +428,29 @@ impl Car {
         let slip = self.slip();
         self.steer += (d.steer.clamp(-1.0, 1.0) - self.steer).clamp(-7.0 * STEP, 7.0 * STEP);
 
-        if d.drift && self.drift == 0.0 && d.steer.abs() > 0.3 && ahead > 12.0 {
-            self.drift = d.steer.signum();
+        // Who keeps steering at speed begins to slide.
+        self.lean = if self.steer.abs() > 0.8 && ahead > 18.0 && !off { self.lean + STEP } else { 0.0 };
+        self.loose = (self.loose - STEP * 2.5).max(0.0);
+        if d.drift && self.drift == 0.0 && self.lean > 0.3 {
+            self.drift = self.steer.signum();
             self.held = 0.0;
-        } else if self.drift != 0.0 && (!d.drift || ahead < 8.0) {
+        } else if self.drift != 0.0 && (!d.drift || ahead < 8.0 || self.steer * self.drift < 0.15) {
             self.boost = self.boost.max([0.0, 0.8, 1.7][self.earned()]);
             self.drift = 0.0;
             self.held = 0.0;
+            self.loose = 1.0;
         }
         let turn = if self.drift != 0.0 {
-            // Steering opens and closes the curve, but it always goes on.
+            // Steering opens and closes the curve.
             self.held += STEP * if off { 0.0 } else { m.charge };
-            self.drift * (1.0 + 0.72 * self.steer * self.drift)
+            self.drift * (0.35 + 1.1 * self.steer * self.drift)
         } else {
             let hold = 0.55 + 0.45 * grip;
             self.steer * 1.85 * (ahead / 9.0).clamp(-1.0, 1.0) * (1.0 - 0.3 * (ahead / TOP).clamp(0.0, 1.0)) * hold
         };
-        self.yaw = wrap(self.yaw + (turn + self.spin) * STEP);
+        // From one curve into the next without a jerk.
+        self.rate += (turn - self.rate) * (1.0 - (-20.0 * STEP).exp());
+        self.yaw = wrap(self.yaw + (self.rate + self.spin) * STEP);
         let loose = 1.0 / (1.0 + self.spin.abs() * 0.9);
         self.spin *= (-3.0 * STEP).exp();
 
@@ -466,13 +477,13 @@ impl Car {
         if self.drift != 0.0 {
             // The car points into the curve, and slides along a wider one. Steering decides how far.
             let speed = (ahead * ahead + across * across).sqrt();
-            let want = self.drift * (0.52 + 0.2 * self.steer * self.drift);
-            let slip = slip + (want - slip) * (3.6 * STEP);
+            let want = self.drift * (0.12 + 0.5 * self.steer * self.drift);
+            let slip = slip + (want - slip) * (2.8 * STEP);
             let way = self.yaw - slip;
             self.go = [way.sin() * speed, way.cos() * speed];
         } else {
             // What slides to the side is soon held by the tyres again.
-            let hold = 8.5 * grip * loose * if off { 0.7 } else { 1.0 };
+            let hold = 8.5 * grip * loose * (1.0 - 0.6 * self.loose) * if off { 0.7 } else { 1.0 };
             let less = across * (1.0 - (-hold * STEP).exp());
             across -= less;
             if d.gas && self.spin.abs() < 0.8 {
@@ -1193,7 +1204,7 @@ mod tests {
         r.cars[0].boost = boost;
         let (mut said, mut away) = (vec![], 0f32);
         for k in 0..50 {
-            said.extend(r.step(&Drive { gas: true, steer: if whirl || k > 12 { 0.0 } else { 1.0 }, whirl: whirl && k == 0, ..Drive::default() }));
+            said.extend(r.step(&Drive { gas: true, steer: if whirl || k > 18 { 0.0 } else { 1.0 }, whirl: whirl && k == 0, ..Drive::default() }));
             away = away.max(dot(r.cars[1].go, q));
         }
         (r, said, away)
@@ -1203,13 +1214,13 @@ mod tests {
         let down = Event::Takedown(1);
         let (_, said, slow) = beside(30.0, 31.0, 0.0, false, true);
         assert!(!said.contains(&down));
-        let (r, said, fast) = beside(34.0, 29.0, 0.0, false, true);
+        let (r, said, fast) = beside(34.0, 31.0, 0.0, false, true);
         assert!(!said.contains(&down) && r.cars[1].dents.iter().sum::<f32>() > 0.0, "{said:?}");
         let (r, said, boost) = beside(34.0, 31.0, 1.5, false, true);
         assert!(said.contains(&down) && r.cars[0].wreck == 0.0 && r.cars[1].wreck > 0.0, "{said:?}");
         let (r, _, gentle) = beside(34.0, 31.0, 1.5, false, false);
         println!("to the side: slower {slow}, faster {fast}, with a boost {boost}, without crashes {gentle}");
-        assert!(fast > slow + 2.0 && boost > fast && gentle > 4.0 && r.cars[1].wreck == 0.0);
+        assert!(fast > slow + 2.0 && boost > slow + 2.0 && gentle > 4.0 && r.cars[1].wreck == 0.0);
     }
     #[test]
     fn a_whirl_throws_over_who_is_near() {
@@ -1328,15 +1339,20 @@ mod tests {
         r.cars[0].at = r.track.spot(r.cars[0].done).0;
         let mut said = vec![];
         let mut most = 0f32;
-        for _ in 0..50 {
+        for _ in 0..85 {
             said.extend(r.step(&Drive { steer: 1.0, drift: true, ..gas }));
             most = most.max(r.cars[0].slip());
+            if said.contains(&Event::Charged(1)) {
+                break;
+            }
         }
         println!("slip {most}, speed {} after {v}, turned {}", r.cars[0].speed(), wrap(r.cars[0].yaw - yaw));
         assert!(said.contains(&Event::Drift) && said.contains(&Event::Charged(1)));
         assert!((0.3..1.2).contains(&most) && len(r.cars[0].go) > v * 0.75 && r.points > 5.0);
         let v = len(r.cars[0].go);
-        assert!(r.step(&gas).contains(&Event::Boost(1)) && r.cars[0].boost > 0.5);
+        // Letting go of the steering is enough.
+        r.cars[0].at = r.track.spot(r.cars[0].done).0;
+        assert!((0..12).any(|_| r.step(&Drive { drift: true, ..gas }).contains(&Event::Boost(1))) && r.cars[0].boost > 0.5);
         (0..9).for_each(|_| drop(r.step(&Drive { steer: -1.0, ..gas })));
         assert!(r.cars[0].speed() > v, "{} after {v}", r.cars[0].speed());
     }

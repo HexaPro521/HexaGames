@@ -52,36 +52,26 @@ pub struct Skid {
     pub to: [f32; 2],
 }
 
-/// A piece that came off in a crash, or a spark.
+/// A spark of a crash.
 pub struct Bit {
     pub at: V,
     pub go: V,
-    pub turn: f32,
-    pub tip: f32,
     pub age: f32,
-    pub size: [f32; 3],
+    pub size: f32,
     pub own: Rgb,
-    pub spark: bool,
 }
 impl Bit {
     /// So many seconds it can be seen.
-    pub fn lasts(&self) -> f32 {
-        if self.spark { 0.55 } else { 7.0 }
-    }
-    /// Falls, bounces and comes to rest.
+    pub const LASTS: f32 = 0.55;
     pub fn step(&mut self, l: &Level, dt: f32) {
         self.age += dt;
-        self.go.1 -= if self.spark { 9.0 } else { 16.0 } * dt;
+        self.go.1 -= 9.0 * dt;
         self.at = self.at + self.go * dt;
         let low = height(l, self.at.0, self.at.2) + 0.04;
         if self.at.1 < low {
             self.at.1 = low;
-            let slow = if self.go.1 < -2.0 { 0.7 } else { 1.0 - 5.0 * dt.min(0.1) };
-            self.go = V(self.go.0 * slow, if self.go.1 < -2.0 { -self.go.1 * 0.4 } else { 0.0 }, self.go.2 * slow);
+            self.go = V(self.go.0 * 0.7, self.go.1.abs() * 0.4, self.go.2 * 0.7);
         }
-        let v = self.go.dot(self.go).sqrt();
-        self.turn += v * 0.5 * dt;
-        self.tip = if v < 0.5 { 0.0 } else { self.tip + v * 0.8 * dt };
     }
 }
 /// Where a corner of the body is once the car has dents before, behind, left and right.
@@ -871,20 +861,7 @@ impl View {
                 let a = if i == 0 { a } else { a * ((far - 2.0) / 4.0).clamp(0.16, 1.0) };
                 self.car(draw, c, tint(paint_of(race, i), shade), l, a);
             }
-            Item::Bit(b) => {
-                let fade = (4.0 * (1.0 - b.age / b.lasts())).clamp(0.0, 1.0);
-                if b.spark {
-                    draw.sprite(b.at, b.size[0], b.size[0], art::PUFF, b.turn, color(b.own, fade));
-                    return;
-                }
-                let [x, y, z] = b.size;
-                let (s, k) = b.tip.sin_cos();
-                let base = Turn::yaw(b.turn);
-                let turn = Turn([base.0[0], base.0[1] * k + base.0[2] * s, base.0[2] * k - base.0[1] * s]);
-                let mut q = vec![];
-                block(&mut q, V(-x, -y, -z), V(x, y, z), art::WHITE, 0.01, tint(b.own, shade));
-                draw.built(&q, b.at, turn, false, a * fade);
-            }
+            Item::Bit(b) => draw.sprite(b.at, b.size, b.size, art::PUFF, b.age * 9.0, color(b.own, (4.0 * (1.0 - b.age / Bit::LASTS)).clamp(0.0, 1.0))),
             Item::Ghost(c) => self.car(draw, c, [0.25, 0.8, 1.15], l, a * 0.6),
             Item::Ramp(ramp, k) => {
                 let (u, w) = (k as f32 / 3.0, (k + 1) as f32 / 3.0);
