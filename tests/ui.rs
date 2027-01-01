@@ -896,7 +896,7 @@ fn race_settings_and_own_maps() {
         assert!(map(&h).ramps.len() == 1, "{:?}", map(&h));
         click(&mut h, "Boosts");
         click(&mut h, "Gate");
-        click(&mut h, " 5 ");
+        click(&mut h, if name.contains("phone") { "5" } else { " 5 " });
         tap(&mut h, spot(r, EDGE, (11.0, 1.0)));
         assert!(map(&h).boosts.len() == 1 && map(&h).ramps.len() == 1 && (map(&h).boosts[0].size, map(&h).boosts[0].kind) == (4, 1), "{:?}", map(&h));
         h.state_mut().save.race_maps[0].biome = 6;

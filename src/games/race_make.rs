@@ -169,7 +169,8 @@ impl Maker {
                 if !small {
                     ui.label(if self.kind == 2 { "Power" } else { "Speed" });
                 }
-                (0..5).for_each(|n| drop(ui.selectable_value(&mut self.speed, n, format!(" {} ", n + 1))));
+                // Without spaces, or the last one has no room on a phone.
+                (0..5).for_each(|n| drop(ui.selectable_value(&mut self.speed, n, if small { format!("{}", n + 1) } else { format!(" {} ", n + 1) })));
             }
         });
         let trouble = self.look(&m);
