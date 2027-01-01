@@ -196,9 +196,10 @@ impl Track {
         let turns = |i: usize| (0..38).map(|k| self.bend[(i + n + k - 6) % n].abs()).fold(0.0, f32::max);
         let mut best: Vec<(f32, usize)> = ((30.0 / self.gap) as usize..n - (60.0 / self.gap) as usize).map(|i| (turns(i), i)).collect();
         best.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let most = ((all / 600.0) as usize).max(4);
         let mut out: Vec<usize> = vec![];
         for (b, i) in best {
-            if out.len() < 4 && (b < 1.0 / 95.0 || out.is_empty()) && out.iter().all(|o| o.abs_diff(i) as f32 * self.gap > 170.0) {
+            if out.len() < most && (b < 1.0 / 95.0 || out.is_empty()) && out.iter().all(|o| o.abs_diff(i) as f32 * self.gap > 170.0) {
                 out.push(i);
             }
         }
@@ -216,9 +217,10 @@ impl Track {
         let turns = |i: usize| (0..24).map(|k| self.bend[(i + k) % n].abs()).fold(0.0, f32::max);
         let mut best: Vec<(f32, usize)> = ((60.0 / self.gap) as usize..n - (30.0 / self.gap) as usize).filter(|i| free(*i)).map(|i| (turns(i), i)).collect();
         best.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let most = ((all / 600.0) as usize).max(4);
         let mut out: Vec<usize> = vec![];
         for (_, i) in best {
-            if out.len() < 4 && out.iter().all(|o| o.abs_diff(i) as f32 * self.gap > 140.0) {
+            if out.len() < most && out.iter().all(|o| o.abs_diff(i) as f32 * self.gap > 140.0) {
                 out.push(i);
             }
         }
@@ -354,14 +356,27 @@ impl Car {
     /// Returns whether it hit the rail. `best`: how fast this one can be, 1 for a good driver.
     fn step(&mut self, d: &Drive, l: &Level, t: &Track, ramps: &[Ramp], best: f32) -> bool {
         if let Some(air) = &mut self.air {
-            // In the air it only turns a little.
             *air += STEP;
             if self.wreck > 0.0 {
                 self.tumble += self.roll * STEP;
             } else {
                 self.steer += (d.steer.clamp(-1.0, 1.0) - self.steer).clamp(-7.0 * STEP, 7.0 * STEP);
             }
-            self.yaw = wrap(self.yaw + (self.steer * 0.5 + self.spin) * STEP);
+            // It steers in the air as well, and flies to where it turns.
+            let turn = if self.wreck > 0.0 {
+                0.0
+            } else if self.drift != 0.0 {
+                self.drift * (0.78 + 0.72 * self.steer * self.drift)
+            } else {
+                self.steer * 1.45 * (len(self.go) / 9.0).min(1.0)
+            };
+            self.rate += (turn - self.rate) * (1.0 - (-20.0 * STEP).exp());
+            if self.wreck <= 0.0 {
+                let (s, c) = (self.rate * STEP).sin_cos();
+                self.go = [self.go[0] * c + self.go[1] * s, self.go[1] * c - self.go[0] * s];
+                self.spin *= (-3.0 * STEP).exp();
+            }
+            self.yaw = wrap(self.yaw + (self.rate + self.spin) * STEP);
             self.at = [self.at[0] + self.go[0] * STEP, self.at[1] + self.go[1] * STEP];
             let hit = self.follow(t, l);
             self.rise -= FALL * STEP;
@@ -518,14 +533,14 @@ impl Car {
         let out = dot(self.go, r) * side.signum();
         if out > 0.0 {
             self.struck = out;
-            let k = -out * 1.25 * side.signum();
-            // A hard hit costs speed. Scraping along costs little, or the car would stick to the rail.
-            let left = 1.0 - (out * 0.02).min(0.25);
+            let k = -out * 1.05 * side.signum();
+            // The car slides along it, and loses only a little speed.
+            let left = 1.0 - (out * 0.006).min(0.1);
             self.go = [(self.go[0] + r[0] * k) * left, (self.go[1] + r[1] * k) * left];
             // The rail turns it back along the road, and a little towards it.
-            self.yaw = wrap(self.yaw + wrap(t.dir[i][0].atan2(t.dir[i][1]) - side.signum() * 0.1 - self.yaw) * 0.12);
+            self.yaw = wrap(self.yaw + wrap(t.dir[i][0].atan2(t.dir[i][1]) - side.signum() * 0.1 - self.yaw) * 0.2);
         }
-        out > 5.0
+        out > 12.0
     }
 }
 
@@ -829,15 +844,8 @@ impl Race {
             if rail > 4.0 {
                 let r = right(self.track.dir[c.next]);
                 let n = [r[0] * c.side.signum(), r[1] * c.side.signum()];
-                let mut wreck = false;
-                if self.setup.crash && c.wreck <= 0.0 {
-                    c.struck_from(n, rail * 0.6);
-                    wreck = rail > 13.0 && c.crash(n, rail);
-                }
-                self.bumps.push(Bump { car: i, at: [c.at[0] + n[0], c.at[1] + n[1]], go: c.go, up: c.up, power: rail, wreck });
-                if wreck && mine {
-                    said.push(Event::Crash);
-                }
+                // Sparks, but nobody crashes there.
+                self.bumps.push(Bump { car: i, at: [c.at[0] + n[0], c.at[1] + n[1]], go: c.go, up: c.up, power: rail, wreck: false });
             }
             if mine {
                 let c = &self.cars[0];
@@ -870,6 +878,7 @@ impl Race {
                 }
                 let far = len(d).max(0.01);
                 let n = [d[0] / far, d[1] / far];
+                let mut firm = false;
                 if k == 0 && far < 2.5 && q.wreck <= 0.0 && q.safe <= 0.0 {
                     // Into the side of another one: who is faster shoves it away, and throws it over with a boost.
                     let beside = dot(n, right(p.front())).abs() > 0.6;
@@ -877,6 +886,7 @@ impl Race {
                     let to = dot(minus(p.go, q.go), n);
                     let side = beside && to > 0.4 && p.wreck <= 0.0 && (p.boost > 0.0 || more > 2.0);
                     if side {
+                        firm = true;
                         let over = self.setup.crash && (p.boost > 0.0 || more > 10.0);
                         let power = if over { 13.0 } else { 6.0 + more.clamp(0.0, 10.0) * 0.5 };
                         let go = (power - dot(minus(q.go, p.go), n)).max(0.0);
@@ -900,15 +910,18 @@ impl Race {
                 }
                 if far < 2.5 {
                     let gap = (2.5 - far) / 2.0;
+                    // Who knocks another one out is not pushed by it, neither then nor while that one still rolls.
+                    let (a, b) = if firm || q.wreck > 0.0 && p.wreck <= 0.0 { (0.0, 2.0) } else if p.wreck > 0.0 && q.wreck <= 0.0 { (2.0, 0.0) } else { (1.0, 1.0) };
                     for j in 0..2 {
-                        p.at[j] -= n[j] * gap;
-                        q.at[j] += n[j] * gap;
+                        p.at[j] -= n[j] * gap * a;
+                        q.at[j] += n[j] * gap * b;
                     }
+                    let was = [(p.go, p.spin), (q.go, q.spin)];
                     let to = dot(minus(p.go, q.go), n);
                     if to > 0.0 {
                         for j in 0..2 {
-                            p.go[j] -= n[j] * to * 0.6;
-                            q.go[j] += n[j] * to * 0.6;
+                            p.go[j] -= n[j] * to * 0.6 * a;
+                            q.go[j] += n[j] * to * 0.6 * b;
                         }
                         if k == 0 && to > 2.0 {
                             said.push(Event::Hit);
@@ -935,6 +948,13 @@ impl Race {
                                 // Who rams is only thrown over by a very hard hit.
                                 qw = to > if first { need(false) } else { 22.0 } && q.crash(back, to);
                                 pw = to > if first { if k == 0 { 30.0 } else { 22.0 } } else { need(k == 0) } && p.crash(n, to);
+                                if qw && !pw {
+                                    (p.go, p.spin) = was[0];
+                                    (0..2).for_each(|j| q.go[j] += n[j] * to * 0.6 * (2.0 - b));
+                                } else if pw && !qw {
+                                    (q.go, q.spin) = was[1];
+                                    (0..2).for_each(|j| p.go[j] -= n[j] * to * 0.6 * (2.0 - a));
+                                }
                                 if k == 0 && self.place.is_none() {
                                     if pw {
                                         said.push(Event::Crash);
@@ -980,7 +1000,7 @@ impl Race {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rules_tracks::{BIOMES, OwnMap};
+    use super::super::rules_tracks::{BIOMES, EDGE, OwnMap, SIZES};
     use super::*;
 
     #[test]
@@ -999,7 +1019,7 @@ mod tests {
                 }
             }
             println!("{:13} {:5.0} m, tightest {:4.1} m, parts {:4.1} m apart", l.name, t.long(), 1.0 / sharp, close);
-            assert!((700.0..2700.0).contains(&t.long()), "{}", l.name);
+            assert!((700.0..7500.0).contains(&t.long()), "{}", l.name);
             assert!(1.0 / sharp > l.half + ROOM - 0.5 && close > (l.half + ROOM) * 2.0 + 2.0, "{}", l.name);
         }
     }
@@ -1008,7 +1028,9 @@ mod tests {
         for (i, l) in LEVELS.iter().enumerate() {
             let mut times = vec![];
             for hard in 0..3 {
-                let mut r = Race::quick(i, hard);
+                // Three laps, or one on the long tracks.
+                let laps = if i < 16 { 3 } else { 1 };
+                let mut r = Race::new(i, l.clone(), Setup { hard, laps, ..Setup::default() });
                 let mut hits = 0;
                 // The player's car is driven like the others here, but as fast as it can.
                 while !r.over() && r.time < 400.0 {
@@ -1055,7 +1077,7 @@ mod tests {
     }
     #[test]
     fn many_robots_and_things() {
-        for (i, bots, laps) in [(0, 128, 2), (7, 128, 1), (12, 30, 1), (3, 5, 1), (9, 12, 1)] {
+        for (i, bots, laps) in [(0, 128, 2), (7, 128, 1), (12, 30, 1), (3, 5, 1), (9, 12, 1), (23, 128, 1)] {
             let mut r = Race::new(i, LEVELS[i].clone(), Setup { bots, laps, things: true, hard: 2, ..Setup::default() });
             assert!(r.cars.len() == bots + 1 && r.things.len() > 10);
             let t = std::time::Instant::now();
@@ -1084,11 +1106,11 @@ mod tests {
             for (car, back, rain) in [(0, false, false), (1, false, false), (2, false, false), (3, false, false), (i % 4, true, true)] {
                 let mut r = Race::new(i, l.clone(), Setup { car, back, rain, laps: 1, ..Setup::default() });
                 let (mut pads, t) = (0, r.pads.len());
-                while !r.over() && r.time < 200.0 {
+                while !r.over() && r.time < 300.0 {
                     let d = r.robot(0);
                     pads += r.step(&d).iter().filter(|e| **e == Event::Pad).count();
                 }
-                assert!(r.over() && (2..5).contains(&t) && r.plain.grip == l.grip, "{} {car} {back} {t}", l.name);
+                assert!(r.over() && (2..13).contains(&t) && r.plain.grip == l.grip, "{} {car} {back} {t}", l.name);
                 assert!(r.order()[r.place.unwrap() - 1] == 0);
                 times.push(((r.time * 10.0).round() / 10.0, pads));
             }
@@ -1182,15 +1204,15 @@ mod tests {
         assert!(fast > slow + 2.0 && boost > slow + 2.0 && gentle > 4.0 && r.cars[1].wreck == 0.0);
     }
     #[test]
-    fn the_rail_and_boulders_throw_over() {
+    fn boulders_throw_over_and_the_rail_does_not() {
         let mut r = two(40.0, 0.0, 0.0);
         r.cars.truncate(1);
         // Almost straight into the rail.
         r.cars[0].yaw += 0.9;
         let f = r.cars[0].front();
         r.cars[0].go = [f[0] * 38.0, f[1] * 38.0];
-        let said: Vec<_> = (0..300).flat_map(|_| r.step(&Drive { gas: true, ..Drive::default() })).collect();
-        assert!(said.iter().filter(|e| **e == Event::Crash).count() == 1 && r.cars[0].wreck == 0.0 && r.cars[0].speed() > 3.0, "{said:?} {:?}", r.cars[0]);
+        let said: Vec<_> = (0..60).flat_map(|_| r.step(&Drive { gas: true, ..Drive::default() })).collect();
+        assert!(!said.contains(&Event::Crash) && r.cars[0].tumble == 0.0 && r.cars[0].speed() > 12.0, "{said:?} {:?}", r.cars[0]);
         let mut r = two(36.0, 0.0, 0.0);
         r.cars.truncate(1);
         let (p, _) = r.track.spot(50.0);
@@ -1201,6 +1223,52 @@ mod tests {
             r.step(&Drive { gas: true, ..Drive::default() })
         }).collect();
         assert!(said.contains(&Event::Crash) && over && r.cars[0].done > 52.0, "{said:?} {:?}", r.cars[0]);
+    }
+    #[test]
+    fn a_knockout_does_not_push_who_did_it() {
+        let gas = Drive { gas: true, ..Drive::default() };
+        // From behind and a little beside it, compared with an empty road.
+        let mut r = two(44.0, 30.0, 0.8);
+        r.cars[0].boost = 2.0;
+        let mut alone = r.clone();
+        alone.cars.truncate(1);
+        let (mut down, mut off, mut slower) = (false, 0f32, 0f32);
+        for _ in 0..90 {
+            down |= r.step(&gas).contains(&Event::Takedown(1));
+            alone.step(&gas);
+            let (a, b) = (&r.cars[0], &alone.cars[0]);
+            off = off.max(len(minus(a.at, b.at))).max(wrap(a.yaw - b.yaw).abs());
+            slower = slower.max(b.speed() - a.speed());
+        }
+        println!("knocked out: {down}, pushed by {off} m, slower by {slower}");
+        assert!(down && off < 0.6 && slower < 0.6);
+        // From the side.
+        let (r, said, _) = beside(34.0, 31.0, 1.5, true);
+        assert!(said.contains(&Event::Takedown(1)) && r.cars[0].spin.abs() < 0.01);
+    }
+    #[test]
+    fn it_steers_in_the_air() {
+        let mut ways = vec![];
+        for steer in [-1.0, 0.0, 1.0] {
+            let mut r = two(40.0, 0.0, 0.0);
+            r.cars.truncate(1);
+            let c = &mut r.cars[0];
+            (c.air, c.up, c.rise) = (Some(0.0), 1.9, 7.0);
+            // Without rails in reach.
+            let (yaw, q) = (c.yaw, right(c.front()));
+            let from = c.at;
+            r.map.half = 60.0;
+            let mut n = 0;
+            while r.cars[0].air.is_some() && n < 200 {
+                r.step(&Drive { gas: true, steer, ..Drive::default() });
+                n += 1;
+            }
+            let c = &r.cars[0];
+            ways.push((wrap(c.yaw - yaw), dot(minus(c.at, from), q), c.slip().abs(), len(c.go)));
+        }
+        println!("turned, to the side, slip and speed after a jump: {ways:?}");
+        assert!(ways[2].0 > 0.6 && ways[0].0 < -0.6 && ways[2].1 > 4.0 && ways[0].1 < -4.0 && ways[1].0.abs() < 0.01);
+        assert!(ways.iter().all(|w| w.2 < 0.1 && w.3 > 37.0));
     }
     #[test]
     fn it_gets_faster_until_it_turns() {
@@ -1274,6 +1342,33 @@ mod tests {
             r.step(&d);
         }
         assert!(r.over() && r.ramps.len() == 1 && r.pads.len() == 1);
+    }
+    #[test]
+    fn own_maps_of_every_size() {
+        let m = OwnMap { ramps: vec![0.1], boosts: vec![0.4], ..OwnMap::default() };
+        let long = Track::new(&m.level()).long();
+        let mut big = m.clone();
+        big.resize(SIZES[SIZES.len() - 1].1);
+        let t = Track::new(&big.level());
+        println!("{long} m, then {} m", t.long());
+        assert!(big.whole() && big.trouble(&t).1.is_none() && t.long() > long * 3.9 && big.ramps == m.ramps);
+        let now = std::time::Instant::now();
+        let n = 80;
+        let round = OwnMap { way: (0..n).map(|i| { let a = i as f32 / n as f32 * 6.2831; let d = if i % 2 == 0 { 117.0 } else { 90.0 }; (a.sin() * d, a.cos() * d) }).collect(), ..big.clone() };
+        let t = Track::new(&round.level());
+        println!("{} m, {:?}, {:?}", t.long(), round.trouble(&t).1, now.elapsed());
+        assert!(round.whole());
+        big.resize(m.size);
+        assert!(big.way.iter().zip(&m.way).all(|(a, b)| (a.0 - b.0).abs() + (a.1 - b.1).abs() < 0.01));
+        // Maps from before sizes, and points outside.
+        let old: OwnMap = serde_json::from_str(r#"{"id":3,"way":[[-27.0,-6.0],[-10.0,6.0],[-3.0,13.0],[7.0,11.0]]}"#).unwrap();
+        assert!(old.whole() && old.size == EDGE && !OwnMap { size: 16.0, ..old.clone() }.whole() && !OwnMap { size: 900.0, ..old }.whole());
+        let mut r = Race::new(1001, { big.resize(120.0); big.level() }, Setup { bots: 20, laps: 1, things: true, ..Setup::default() });
+        while !r.over() && r.time < 300.0 {
+            let d = r.robot(0);
+            r.step(&d);
+        }
+        assert!(r.over() && r.ramps.len() == 1);
     }
     #[test]
     fn a_drift_slides_and_gives_a_boost() {

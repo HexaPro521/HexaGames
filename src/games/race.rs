@@ -98,8 +98,9 @@ pub struct RaceGame {
     wide: f32,
     view: Option<View>,
     /// The tracks as lines, for choosing one.
-    maps: Vec<Vec<Vec2>>,
-    own: Vec<(OwnMap, Vec<Vec2>)>,
+    maps: Vec<Line>,
+    /// The same for own maps, and whether they can be driven.
+    own: Vec<(OwnMap, Line, bool)>,
     /// The map that is being made.
     pub maker: Option<Maker>,
     /// The list begins at its top again, where the own tracks are.
@@ -120,11 +121,17 @@ fn key(level: usize, set: &Setup, what: &str) -> String {
 pub fn number(m: &OwnMap) -> usize {
     1000 + m.id as usize
 }
+/// How long a road is, in words.
+pub fn length(m: f32) -> String {
+    if m < 1000.0 { format!("{m:.0} m") } else { format!("{:.1} km", m / 1000.0) }
+}
+/// A track as a line, and how long it is.
+type Line = (Vec<Vec2>, f32);
 /// The middle line of a track, one high and wide at most, with its middle at zero.
-fn map(t: &Track) -> Vec<Vec2> {
+fn map(t: &Track) -> Line {
     let all: Vec<Vec2> = t.at.iter().step_by(4).map(|p| vec2(p[0], -p[1])).collect();
     let b = Rect::from_points(&all.iter().map(|p| p.to_pos2()).collect::<Vec<_>>());
-    all.iter().map(|p| (*p - b.center().to_vec2()) / b.width().max(b.height())).collect()
+    (all.iter().map(|p| (*p - b.center().to_vec2()) / b.width().max(b.height())).collect(), t.long())
 }
 
 impl RaceGame {
@@ -364,7 +371,10 @@ impl RaceGame {
             self.maps = LEVELS.iter().map(|l| map(&Track::new(l))).collect();
         }
         if self.own.len() != cx.maps.len() || self.own.iter().zip(cx.maps.iter()).any(|(a, b)| a.0 != *b) {
-            self.own = cx.maps.iter().map(|m| (m.clone(), map(&Track::new(&m.level())))).collect();
+            self.own = cx.maps.iter().map(|m| {
+                let t = Track::new(&m.level());
+                (m.clone(), map(&t), m.trouble(&t).1.is_none())
+            }).collect();
         }
         let set = setup(cx);
         let (mut go, mut make, mut cup) = (None, None, None);
@@ -393,7 +403,7 @@ impl RaceGame {
                         ui.spacing_mut().item_spacing.x = gap;
                         for &i in row {
                             let (id, l, line) = if own { (number(&self.own[i].0), self.own[i].0.level(), &self.own[i].1) } else { (i, LEVELS[i].clone(), &self.maps[i]) };
-                            let fine = !own || self.own[i].0.trouble(&Track::new(&l)).1.is_none();
+                            let fine = !own || self.own[i].2;
                             let (r, clicked) = card(ui, cx, size, &l, line, id, &set, if own { format!("Your track: {}", l.name) } else { format!("Track {}: {}", i + 1, l.name) }, fine);
                             if own {
                                 let b = Rect::from_min_size(r.right_top() + vec2(-58.0, 6.0), vec2(52.0, 26.0));
@@ -426,9 +436,9 @@ fn cups(ui: &mut Ui, cx: &Cx, room: f32, gap: f32) -> Option<usize> {
     let mut out = None;
     ui.label(egui::RichText::new("Cups: four races in a row").font(bold(15.0)).color(cx.p.text));
     ui.add_space(4.0);
-    let columns = if room < 560.0 { 2 } else { 4 };
+    let columns = if room < 560.0 { 2 } else { 3 };
     let size = vec2((room + gap) / columns as f32 - gap - 0.01, 62.0);
-    for row in [0, 1, 2, 3].chunks(columns) {
+    for row in [0, 1, 2, 3, 4, 5].chunks(columns) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &i in row {
@@ -455,7 +465,7 @@ fn cups(ui: &mut Ui, cx: &Cx, room: f32, gap: f32) -> Option<usize> {
 }
 /// One track to choose. Returns where it is, and whether it was clicked.
 #[allow(clippy::too_many_arguments)]
-fn card(ui: &mut Ui, cx: &Cx, size: Vec2, l: &Level, line: &[Vec2], id: usize, set: &Setup, name: String, fine: bool) -> (Rect, bool) {
+fn card(ui: &mut Ui, cx: &Cx, size: Vec2, l: &Level, (line, long): &Line, id: usize, set: &Setup, name: String, fine: bool) -> (Rect, bool) {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, name.clone()));
     let on = ui.ctx().animate_bool(resp.id, resp.hovered() || resp.has_focus());
@@ -465,12 +475,12 @@ fn card(ui: &mut Ui, cx: &Cx, size: Vec2, l: &Level, line: &[Vec2], id: usize, s
     let mid = pos2(r.center().x, r.top() + 56.0);
     let line: Vec<Pos2> = line.iter().map(|v| mid + *v * 84.0).collect();
     // The ground of its biome under the road.
-    paint.add(Shape::closed_line(line.clone(), Stroke::new(8.0, ground(l.biome).gamma_multiply(0.55))));
-    paint.add(Shape::closed_line(line.clone(), Stroke::new(3.0, if fine { p.text } else { p.error })));
+    paint.add(Shape::closed_line(line.clone(), Stroke::new(if *long > 3000.0 { 6.0 } else { 8.0 }, ground(l.biome).gamma_multiply(0.55))));
+    paint.add(Shape::closed_line(line.clone(), Stroke::new(if *long > 3000.0 { 2.2 } else { 3.0 }, if fine { p.text } else { p.error })));
     paint.circle_filled(line[0], 4.5, p.accent);
     let font = bold(if l.name.chars().count() > 18 { 12.0 } else { 15.0 });
     paint.text(pos2(r.center().x, r.top() + 120.0), Align2::CENTER_CENTER, &l.name, font, p.text);
-    paint.text(pos2(r.center().x, r.top() + 138.0), Align2::CENTER_CENTER, BIOMES[l.biome], FontId::proportional(12.0), p.dim);
+    paint.text(pos2(r.center().x, r.top() + 138.0), Align2::CENTER_CENTER, format!("{}, {}", BIOMES[l.biome], length(*long)), FontId::proportional(12.0), p.dim);
     let get = |what: &str| cx.stats.get(&key(id, set, what));
     let best = match (get("time"), get("place")) {
         _ if !fine => "Not ready yet".into(),

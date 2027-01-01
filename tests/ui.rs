@@ -829,7 +829,7 @@ fn a_race_with_drifts() {
 
 #[test]
 fn race_settings_and_own_maps() {
-    use hexagames::games::{race_make::spot, rules_race::Race, rules_tracks::BIOMES};
+    use hexagames::games::{race_make::spot, rules_race::Race, rules_tracks::{BIOMES, EDGE}};
     for (size, name) in [((960.0, 760.0), "map"), ((390.0, 844.0), "map-phone")] {
         let (mut h, out) = start_with(None, size);
         h.state_mut().open(Game::Race);
@@ -859,7 +859,7 @@ fn race_settings_and_own_maps() {
         let map = |h: &H| h.state().save.race_maps[0].clone();
         let r = h.get_by_label("Map").rect();
         let first = map(&h);
-        let (a, b) = (spot(r, first.way[3]), spot(r, (14.0, 18.0)));
+        let (a, b) = (spot(r, EDGE, first.way[3]), spot(r, EDGE, (14.0, 18.0)));
         h.drag_at(a);
         h.run_steps(2);
         h.hover_at(a + (b - a) * 0.5);
@@ -877,20 +877,32 @@ fn race_settings_and_own_maps() {
             h.run_steps(3);
         };
         // On the long straight between the first two points.
-        tap(&mut h, spot(r, (-10.3, 0.5)));
+        tap(&mut h, spot(r, EDGE, (-10.3, 0.5)));
         assert!(map(&h).way.len() == 8 && (map(&h).way[1].0 + 10.3).abs() < 0.3, "{:?}", map(&h).way);
         click(&mut h, "Undo");
         assert!(map(&h) == moved);
         click(&mut h, "Ramps");
-        tap(&mut h, spot(r, (-10.3, 1.5)));
+        tap(&mut h, spot(r, EDGE, (-10.3, 1.5)));
         assert!(map(&h).ramps.len() == 1, "{:?}", map(&h));
         click(&mut h, "Boosts");
-        tap(&mut h, spot(r, (11.0, 1.0)));
+        tap(&mut h, spot(r, EDGE, (11.0, 1.0)));
         assert!(map(&h).boosts.len() == 1 && map(&h).ramps.len() == 1, "{:?}", map(&h));
         h.state_mut().save.race_maps[0].biome = 6;
         h.state_mut().save.race_maps[0].name = "Home ring".into();
         h.run_steps(3);
         shot(&mut h, &format!("{name}-make"));
+
+        // The whole map grows, and one step back makes it small again.
+        let small = map(&h);
+        h.get_by(|n| n.value().is_some_and(|v| v == "Normal") || n.label().is_some_and(|v| v == "Normal")).click();
+        h.run_steps(4);
+        shot(&mut h, &format!("{name}-sizes"));
+        click(&mut h, "Giant: 2.4 km");
+        h.run_steps(3);
+        assert!(map(&h).size == 120.0 && (map(&h).way[3].0 - small.way[3].0 * 120.0 / 28.0).abs() < 0.1 && map(&h).ramps == small.ramps);
+        shot(&mut h, &format!("{name}-giant"));
+        click(&mut h, "Undo");
+        assert!(map(&h) == small, "{:?}", map(&h));
 
         // A road through itself cannot be driven.
         let good = map(&h);
@@ -1063,7 +1075,7 @@ fn race_strips_and_rain() {
 
 #[test]
 fn race_crashes() {
-    use hexagames::games::{rules_race::{Race, Setup}, rules_tracks::LEVELS};
+    use hexagames::games::{rules_race::{Kind, Race, Setup}, rules_tracks::LEVELS};
     for (size, name) in [((960.0, 760.0), "crash"), ((390.0, 844.0), "crash-phone")] {
         let (mut h, _) = start_with(None, size);
         h.state_mut().open(Game::Race);
@@ -1096,9 +1108,9 @@ fn race_crashes() {
             h.key_up(Key::ArrowUp);
             shot(&mut h, &format!("{name}-{k}"));
         }
-        // The own car against the rail, after a while on the straight.
-        h.state_mut().race.start(0, LEVELS[0].clone(), Setup { bots: 3, ..Setup::default() });
-        let mut r = Race::new(0, LEVELS[0].clone(), Setup { bots: 3, ..Setup::default() });
+        // The own car against a boulder, after a while on the straight.
+        h.state_mut().race.start(0, LEVELS[0].clone(), Setup { bots: 3, things: true, ..Setup::default() });
+        let mut r = Race::new(0, LEVELS[0].clone(), Setup { bots: 3, things: true, ..Setup::default() });
         while r.time < 7.0 {
             let d = r.robot(0);
             r.step(&d);
@@ -1107,10 +1119,13 @@ fn race_crashes() {
         h.key_down(Key::ArrowUp);
         h.run_steps(20);
         let mut r = h.state().race.race.clone().unwrap();
-        let road = r.track.dir[(r.cars[0].done / r.track.gap) as usize];
-        r.cars[0].yaw = road[0].atan2(road[1]) + 1.3;
-        let f = r.cars[0].front();
-        r.cars[0].go = [f[0] * 40.0, f[1] * 40.0];
+        let stone = r.things.iter().find(|x| x.kind == Kind::Boulder).unwrap().at;
+        let next = (0..r.track.at.len()).min_by_key(|i| ((r.track.at[*i][0] - stone[0]).powi(2) + (r.track.at[*i][1] - stone[1]).powi(2)) as i32).unwrap();
+        let d = r.track.dir[next];
+        r.cars.truncate(1);
+        let c = &mut r.cars[0];
+        (c.at, c.go, c.yaw) = ([stone[0] - d[0] * 16.0, stone[1] - d[1] * 16.0], [d[0] * 40.0, d[1] * 40.0], d[0].atan2(d[1]));
+        (c.next, c.done) = (next - 8, (next - 8) as f32 * r.track.gap);
         r.cars[0].boost = 0.0;
         h.state_mut().race.race = Some(r);
         let mut n = 0;

@@ -322,7 +322,8 @@ pub struct View {
     /// Grass, dirt, sand, snow, ash, and the road.
     grounds: [Two; 5],
     road: Two,
-    stones: [Ball; 2],
+    /// From afar, from nearer and from close by.
+    stones: [Ball; 3],
     hut: Vec<Side>,
     shell: Shell,
     /// Cone, barrel, tyres and crate.
@@ -434,7 +435,7 @@ impl View {
             atlas: ctx.load_texture("race", atlas, TextureOptions::LINEAR),
             grounds,
             road: two(road(), "road"),
-            stones: [Ball::new(1, 31), Ball::new(2, 31)],
+            stones: [Ball::new(0, 31), Ball::new(1, 31), Ball::new(2, 31)],
             hut,
             shell: Shell::new(),
             things: made(),
@@ -547,7 +548,9 @@ impl View {
         let blob = |u: f32, v: f32| inside(art::BLOB, 0.03 + u * 0.94, 0.03 + v * 0.94);
         for p in &scene.props {
             let d = strips.deep(V(p.at[0], 0.0, p.at[1]));
-            if d < NEAR || d > SIGHT {
+            // Nothing of what stands beside the picture, with room for a wide tree and its shadow.
+            let aside = (V(p.at[0], 0.0, p.at[1]) - eye.at).dot(strips.side).abs();
+            if d < NEAR || d > SIGHT || aside > r.width() / 2.0 / eye.zoom * 1.1 * d + 12.0 {
                 continue;
             }
             items.push((d, Item::Prop(p)));
@@ -770,7 +773,7 @@ impl View {
                     if k < stone {
                         let c = [[0.9, 0.88, 0.85], [0.85, 0.8, 0.75], [1.0, 0.8, 0.56], [0.9, 0.92, 0.95], [0.8, 0.8, 0.74], [0.44, 0.4, 0.39], [0.9, 0.88, 0.85], [0.95, 0.8, 0.62], [0.28, 0.32, 0.44], [0.92, 0.46, 0.3], [0.5, 0.56, 0.46], [1.0, 0.86, 0.7]][l.biome];
                         let s = 0.6 + p.own * 2.0;
-                        return draw.ball(&self.stones[(d < 35.0) as usize], foot(p.at, 0.25 * s), V(s, s * 0.75, s * 0.9), Turn::yaw(p.turn), art::STONE, c, a);
+                        return draw.ball(&self.stones[(d < 35.0) as usize + (d < 80.0) as usize], foot(p.at, 0.25 * s), V(s, s * 0.75, s * 0.9), Turn::yaw(p.turn), art::STONE, c, a);
                     }
                     let (look, wide, high) = wild(l.biome, k, high, p.own);
                     let c = 0.82 + p.own * 0.3;
@@ -897,7 +900,7 @@ impl View {
             Item::Thing(x) => {
                 if x.kind == Kind::Boulder {
                     let c = tint([0.95, 0.92, 0.88], shade);
-                    return draw.ball(&self.stones[(d < 45.0) as usize], foot(x.at, 0.5), V(1.25, 1.0, 1.15), Turn::yaw(x.turn), art::STONE, c, a);
+                    return draw.ball(&self.stones[(d < 45.0) as usize + (d < 80.0) as usize], foot(x.at, 0.5), V(1.25, 1.0, 1.15), Turn::yaw(x.turn), art::STONE, c, a);
                 }
                 let (which, r) = match x.kind {
                     Kind::Cone => (0, 0.2),

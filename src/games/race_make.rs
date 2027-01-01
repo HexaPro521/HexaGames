@@ -2,7 +2,7 @@
 
 use super::race::ground;
 use super::rules_race::Track;
-use super::rules_tracks::{BIOMES, EDGE, OwnMap, POINTS};
+use super::rules_tracks::{BIOMES, OwnMap, POINTS, SIZES};
 use crate::theme;
 use crate::ui::Cx;
 use hexa_ui::GAMES;
@@ -30,12 +30,16 @@ pub struct Maker {
 }
 
 /// Where a place of the map is on the screen.
-pub fn spot(r: Rect, p: (f32, f32)) -> Pos2 {
-    r.center() + vec2(p.0, -p.1) * (r.width() / 2.0 / (EDGE + 1.5))
+pub fn spot(r: Rect, size: f32, p: (f32, f32)) -> Pos2 {
+    r.center() + vec2(p.0, -p.1) * scale(r, size)
 }
-fn back(r: Rect, p: Pos2) -> (f32, f32) {
-    let d = (p - r.center()) / (r.width() / 2.0 / (EDGE + 1.5));
-    (d.x.clamp(-EDGE, EDGE), (-d.y).clamp(-EDGE, EDGE))
+/// So long ten metres are on the screen.
+fn scale(r: Rect, size: f32) -> f32 {
+    r.width() / 2.0 / (size * 1.054)
+}
+fn back(r: Rect, size: f32, p: Pos2) -> (f32, f32) {
+    let d = (p - r.center()) / scale(r, size);
+    (d.x.clamp(-size, size), (-d.y).clamp(-size, size))
 }
 
 impl Maker {
@@ -92,12 +96,22 @@ impl Maker {
         let small = ui.available_width() < 700.0;
         ui.spacing_mut().item_spacing.y = 7.0;
         let looks = |ui: &mut Ui, m: &mut OwnMap| {
-            ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(130.0).char_limit(24).hint_text("Name"));
+            ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(if small { 92.0 } else { 130.0 }).char_limit(24).hint_text("Name"));
             egui::ComboBox::from_id_salt("biome").selected_text(BIOMES[m.biome]).width(130.0).show_ui(ui, |ui| {
                 for (i, n) in BIOMES.iter().enumerate() {
                     ui.selectable_value(&mut m.biome, i, *n);
                 }
             });
+            let now = SIZES.iter().min_by(|a, b| (a.1 - m.size).abs().total_cmp(&(b.1 - m.size).abs())).unwrap_or(&SIZES[1]);
+            let size = egui::ComboBox::from_id_salt("size").selected_text(now.0).width(84.0).show_ui(ui, |ui| {
+                for (name, size) in SIZES {
+                    let wide = if size < 50.0 { format!("{:.0} m", size * 20.0) } else { format!("{:.1} km", size / 50.0) };
+                    if ui.selectable_label(now.1 == size, format!("{name}: {wide}")).clicked() {
+                        m.resize(size);
+                    }
+                }
+            });
+            size.response.on_hover_text("How big the map is. The road grows with it");
         };
         let sizes = |ui: &mut Ui, m: &mut OwnMap| {
             ui.spacing_mut().slider_width = if small { 84.0 } else { 100.0 };
@@ -149,15 +163,17 @@ impl Maker {
         let paint = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         paint.rect(r, 10.0, p.panel, Stroke::new(1.0, p.line), StrokeKind::Inside);
         // A line for every hundred metres.
-        for i in -2..=2 {
+        let (size, far) = (m.size, m.size * 1.5);
+        let lines = (size / 10.0) as i32;
+        for i in -lines..=lines {
             let a = i as f32 * 10.0;
-            paint.line_segment([spot(r, (a, -40.0)), spot(r, (a, 40.0))], Stroke::new(1.0, p.line.gamma_multiply(0.5)));
-            paint.line_segment([spot(r, (-40.0, a)), spot(r, (40.0, a))], Stroke::new(1.0, p.line.gamma_multiply(0.5)));
+            paint.line_segment([spot(r, size, (a, -far)), spot(r, size, (a, far))], Stroke::new(1.0, p.line.gamma_multiply(0.5)));
+            paint.line_segment([spot(r, size, (-far, a)), spot(r, size, (far, a))], Stroke::new(1.0, p.line.gamma_multiply(0.5)));
         }
 
         let reach = if ui.input(|i| i.any_touches()) { 26.0 } else { 16.0 };
         let handle = |m: &OwnMap, at: Pos2| {
-            let far = |i: &usize| (spot(r, m.way[*i]) - at).length();
+            let far = |i: &usize| (spot(r, size, m.way[*i]) - at).length();
             (0..m.way.len()).min_by(|a, b| far(a).total_cmp(&far(b))).filter(|i| far(i) < reach)
         };
         if self.tool == Tool::Road && resp.drag_started() {
@@ -170,7 +186,7 @@ impl Maker {
             if let (Some(i), Some(at)) = (self.picked, resp.interact_pointer_pos())
                 && i < m.way.len()
             {
-                m.way[i] = back(r, at);
+                m.way[i] = back(r, size, at);
             }
             if !resp.dragged() {
                 self.dragging = false;
@@ -180,7 +196,7 @@ impl Maker {
             && let Some(at) = resp.interact_pointer_pos()
             && let Some((_, t, ..)) = &self.road
         {
-            let far = |i: &usize| (spot(r, (t.at[*i][0] / 10.0, t.at[*i][1] / 10.0)) - at).length();
+            let far = |i: &usize| (spot(r, size, (t.at[*i][0] / 10.0, t.at[*i][1] / 10.0)) - at).length();
             let near = (0..t.at.len()).min_by(|a, b| far(a).total_cmp(&far(b))).filter(|i| far(i) < reach);
             match (self.tool, handle(&m, at), near) {
                 (Tool::Road, Some(i), _) => self.picked = Some(i),
@@ -194,7 +210,7 @@ impl Maker {
                     let first = along[0];
                     let way = |k: usize| (k + n - first) % n;
                     let after = (1..along.len()).filter(|k| way(along[*k]) <= way(i)).max().unwrap_or(0);
-                    m.way.insert(after + 1, back(r, at));
+                    m.way.insert(after + 1, back(r, size, at));
                     self.picked = Some(after + 1);
                 }
                 (Tool::Ramps | Tool::Boosts, _, Some(i)) => {
@@ -206,8 +222,10 @@ impl Maker {
                         d.min(1.0 - d) * all
                     };
                     let old = list.len();
-                    list.retain(|r| apart(r) > 16.0);
-                    if list.len() == old && old < 20 {
+                    // On a large map, a finger covers more of the road.
+                    let close = (9.0 / scale(r, size) * 10.0).max(16.0);
+                    list.retain(|r| apart(r) > close);
+                    if list.len() == old && old < 30 {
                         list.push(here);
                         list.sort_by(f32::total_cmp);
                     }
@@ -218,8 +236,8 @@ impl Maker {
 
         self.look(&m);
         if let Some((_, t, bad, _)) = &self.road {
-            let k = r.width() / 2.0 / (EDGE + 1.5) / 10.0;
-            let line: Vec<Pos2> = t.at.iter().map(|q| spot(r, (q[0] / 10.0, q[1] / 10.0))).collect();
+            let k = scale(r, size) / 10.0;
+            let line: Vec<Pos2> = t.at.iter().map(|q| spot(r, size, (q[0] / 10.0, q[1] / 10.0))).collect();
             paint.add(Shape::closed_line(line.clone(), Stroke::new((m.half + 7.0) * 2.0 * k, ground(m.biome).gamma_multiply(0.45))));
             paint.add(Shape::closed_line(line.clone(), Stroke::new((m.half * 2.0 * k).max(2.0), p.dim)));
             for i in bad {
@@ -241,10 +259,10 @@ impl Maker {
             if self.tool == Tool::Road {
                 for (i, w) in m.way.iter().enumerate() {
                     let on = self.picked == Some(i);
-                    paint.circle(spot(r, *w), if on { 9.0 } else { 7.0 }, if on { p.accent } else { p.raised }, Stroke::new(2.0, p.text));
+                    paint.circle(spot(r, size, *w), if on { 9.0 } else { 7.0 }, if on { p.accent } else { p.raised }, Stroke::new(2.0, p.text));
                 }
             }
-            paint.text(r.left_bottom() + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, format!("{:.0} m", t.long()), FontId::proportional(13.0), p.dim);
+            paint.text(r.left_bottom() + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, super::race::length(t.long()), FontId::proportional(13.0), p.dim);
         }
         if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
             self.kept = false;
