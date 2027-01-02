@@ -10,7 +10,7 @@ use crate::ui::{Cx, Heard, Play, bold, direction, status};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Key, Modifiers, Painter, Pos2, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TouchId, TouchPhase, Ui, Vec2, WidgetInfo, pos2, vec2};
 use std::collections::BTreeMap;
 
-pub const HARD: [&str; 4] = ["Easy", "Medium", "Hard", "Extreme"];
+pub const HARD: [&str; 5] = ["Easy", "Medium", "Hard", "Extreme", "Insane"];
 
 /// Hundredths of a second as minutes and seconds.
 pub fn clock(t: u32) -> String {
@@ -506,7 +506,7 @@ pub fn setup(cx: &Cx) -> Setup {
     let first = Setup::default();
     let get = |k: &str, or: u32| cx.stats.get(k).checked_sub(1).unwrap_or(or);
     Setup {
-        hard: get("race-hard", first.hard as u32).min(3) as usize,
+        hard: get("race-hard", first.hard as u32).min(4) as usize,
         laps: get("race-laps", first.laps).clamp(1, LAPS),
         bots: get("race-bots", first.bots as u32).min(BOTS as u32) as usize,
         drift: get("race-drifting", 1) == 1,
@@ -528,7 +528,11 @@ fn settings(ui: &mut Ui, cx: &mut Cx, old: Setup) {
         ui.spacing_mut().item_spacing = vec2(12.0, 10.0);
         let small = ui.available_width() < 560.0;
         ui.horizontal(|ui| {
-            ui.label("Bots are");
+            // All five fit on one line of a phone.
+            if small {
+                ui.spacing_mut().item_spacing.x = 4.0;
+            }
+            ui.label(if small { "Bots" } else { "Bots are" });
             for (i, name) in HARD.iter().enumerate() {
                 ui.selectable_value(&mut s.hard, i, *name).on_hover_text("How fast the bots drive");
             }

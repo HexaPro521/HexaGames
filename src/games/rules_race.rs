@@ -725,7 +725,7 @@ impl Race {
             map.grip = (map.grip * 0.8).max(0.52);
         }
         let track = Track::new(&map);
-        let setup = Setup { car: setup.car.min(MAKES.len() - 1), hard: setup.hard.min(3), once: setup.once && setup.crash, slide: setup.slide && setup.crash, laps: setup.laps.clamp(1, LAPS), bots: setup.bots.min(BOTS), ..setup };
+        let setup = Setup { car: setup.car.min(MAKES.len() - 1), hard: setup.hard.min(4), once: setup.once && setup.crash, slide: setup.slide && setup.crash, laps: setup.laps.clamp(1, LAPS), bots: setup.bots.min(BOTS), ..setup };
         let count = setup.bots + 1;
         // Two side by side, or three when there are many.
         let wide = if count > 12 { 3 } else { 2 };
@@ -770,7 +770,7 @@ impl Race {
         all
     }
 
-    /// How good a robot is, from 0 to 3.
+    /// How good a robot is, from 0 to 4.
     fn grade(&self, i: usize) -> usize {
         if i == 0 { 2 } else { self.setup.hard }
     }
@@ -804,12 +804,12 @@ impl Race {
         let to = minus([p[0] + r[0] * lane, p[1] + r[1] * lane], c.at);
         let off = wrap(to[0].atan2(to[1]) - c.yaw);
         // As fast as the curves ahead allow.
-        let best = self.grade(i) == 3;
+        let late = [1.12, 1.12, 1.12, 1.2, 1.27][self.grade(i)];
         let hold = 0.55 + 0.45 * l.grip;
         let most = (0..34)
             .map(|k| {
                 let b = t.bend[(c.next + k) % t.at.len()].abs().max(0.001);
-                let there = if best { 1.2 } else { 1.12 } * hold / b;
+                let there = late * hold / b;
                 (there * there + 2.0 * 17.0 * (k as f32 * t.gap - 4.0).max(0.0)).sqrt()
             })
             .fold(f32::MAX, f32::min);
@@ -925,8 +925,8 @@ impl Race {
             // Robots wait a little for who is behind, and try harder when they are behind themselves.
             let gap = ((lead - self.cars[i].done) / 120.0).clamp(-1.0, 1.0);
             // The best ones wait for nobody.
-            let gap = if self.setup.hard == 3 { gap.max(0.0) } else { gap };
-            let best = if i == 0 { 1.0 } else { [0.74, 0.86, 0.96, 1.06][self.setup.hard] * (1.012 - 0.072 * (i - 1) as f32 / (self.cars.len() - 2).max(1) as f32) + gap * 0.05 };
+            let gap = if self.setup.hard >= 3 { gap.max(0.0) } else { gap };
+            let best = if i == 0 { 1.0 } else { [0.74, 0.86, 0.96, 1.06, 1.17][self.setup.hard] * (1.012 - if self.setup.hard == 4 { 0.04 } else { 0.072 } * (i - 1) as f32 / (self.cars.len() - 2).max(1) as f32) + gap * 0.05 };
             let c = &mut self.cars[i];
             let (drift, earned, air, was) = (c.drift, c.earned(), c.air, c.done);
             let hit = c.step(&d, l, &self.track, &self.ramps, best);
@@ -1725,7 +1725,7 @@ mod tests {
     #[test]
     fn the_best_robots_are_the_fastest() {
         for level in [0, 3, 6, 9, 12, 15, 18, 23] {
-            let t: Vec<f32> = [1, 2, 3].map(|hard| {
+            let t: Vec<f32> = [1, 2, 3, 4].map(|hard| {
                 let mut r = Race::new(level, LEVELS[level].clone(), Setup { hard, bots: 3, laps: 1, ..Setup::default() });
                 // The player stays at the start, far away.
                 while r.cars[1].end.is_none() && r.time < 400.0 {
@@ -1734,8 +1734,8 @@ mod tests {
                 }
                 r.time
             }).to_vec();
-            println!("{level}: normal {:.1}, hard {:.1}, extreme {:.1} s", t[0], t[1], t[2]);
-            assert!(t[2] < t[1] * 0.97 && t[1] < t[0], "{level} {t:?}");
+            println!("{level}: normal {:.1}, hard {:.1}, extreme {:.1}, insane {:.1} s", t[0], t[1], t[2], t[3]);
+            assert!(t[3] < t[2] * 0.97 && t[2] < t[1] * 0.97 && t[1] < t[0], "{level} {t:?}");
         }
     }
     /// A row of cars: the first one that is hit slides into the next, and so on. Nobody turns over, and who began it drives on.
